@@ -718,7 +718,7 @@ void MainWindow::draw() {
         credits::show();
     }
     return;
-#endif
+#else
 
     // To Bar
     // ImGui::BeginChild("TopBarChild", ImVec2(0, 49.0f * style::uiScale), false, ImGuiWindowFlags_HorizontalScrollbar);
@@ -1062,6 +1062,7 @@ void MainWindow::draw() {
     if (demoWindow) {
         ImGui::ShowDemoWindow();
     }
+#endif
 }
 
 void MainWindow::setPlayState(bool _playing) {
