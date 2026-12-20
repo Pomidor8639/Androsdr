@@ -12,7 +12,7 @@
             android:name="org.sdrpp.sdrpp.MainActivity"
             android:icon="@mipmap/ic_launcher"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
-            android:configChanges="orientation|keyboardHidden|screenSize">
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize">
             <meta-data android:name="android.app.lib_name" android:value="sdrpp_core" />
 
             <intent-filter>

@@ -593,11 +593,12 @@ void MainWindow::draw() {
             gui::waterfall.setViewOffset(0.0);
         }
 
-        // Compute dynamic slider height so all 3 fit cleanly without overflowing
-        float remainingH = std::max<float>(120.0f * style::uiScale, ImGui::GetContentRegionAvail().y);
+        // Compute dynamic slider height so all 3 fit cleanly inside the rail with zero clipping
+        float itemSpY = ImGui::GetStyle().ItemSpacing.y;
+        float remainingH = std::max<float>(100.0f, ImGui::GetContentRegionAvail().y);
         float labelH = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-        float perSliderH = std::clamp<float>((remainingH / 3.0f) - labelH - (6.0f * style::uiScale), 48.0f * style::uiScale, 150.0f * style::uiScale);
-        float sliderW = std::clamp<float>(cAvailW - (8.0f * style::uiScale), 28.0f * style::uiScale, 42.0f * style::uiScale);
+        float perSliderH = std::clamp<float>(((remainingH - (itemSpY * 3.0f)) / 3.0f) - labelH, 28.0f * style::uiScale, 150.0f * style::uiScale);
+        float sliderW = std::clamp<float>(cAvailW - (6.0f * style::uiScale), 26.0f * style::uiScale, 38.0f * style::uiScale);
         float sliderX = ImGui::GetCursorPosX() + ((cAvailW - sliderW) * 0.5f);
 
         auto drawCenteredText = [&](const char* txt) {

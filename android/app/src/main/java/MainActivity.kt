@@ -13,8 +13,10 @@ import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.hardware.usb.*;
 import android.Manifest;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.KeyEvent;
 import android.view.inputmethod.InputMethodManager;
 import android.util.Log;
@@ -70,14 +72,37 @@ class MainActivity : NativeActivity() {
     }
 
     public fun hideSystemBars() {
+        // Keep screen on like games / SDR monitors
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        // Extend edge-to-edge into display cutout area (API 28+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+
         val decorView = getWindow().getDecorView();
-        val uiOptions = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        val uiOptions = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
+        );
         decorView.setSystemUiVisibility(uiOptions);
     }
 
     public override fun onCreate(savedInstanceState: Bundle?) {
-        // Hide bars
+        // Enable true immersive fullscreen before activity window renders
         hideSystemBars();
+        getWindow().getDecorView().setOnSystemUiVisibilityChangeListener { visibility ->
+            if ((visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 ||
+                (visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
+                hideSystemBars();
+            }
+        };
 
         // Ask for required permissions, without these the app cannot run.
         checkAndAsk(Manifest.permission.WRITE_EXTERNAL_STORAGE);
@@ -107,6 +132,13 @@ class MainActivity : NativeActivity() {
         // Hide bars again
         hideSystemBars();
         super.onResume();
+    }
+
+    public override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            hideSystemBars();
+        }
     }
 
     fun showSoftInput() {

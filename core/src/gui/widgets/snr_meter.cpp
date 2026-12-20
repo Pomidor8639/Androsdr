@@ -39,7 +39,7 @@ namespace ImGui {
 
 #ifdef __ANDROID__
         float minLabelW = ImGui::CalcTextSize("80").x;
-        int labelStep = (it < minLabelW * 1.35f) ? 2 : 1;
+        int labelStep = (it < minLabelW * 1.65f) ? 2 : 1;
         for (int i = 0; i < 10; i++) {
             float x = roundf((float)i * it);
             bool major = (i % labelStep == 0);
