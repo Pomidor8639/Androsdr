@@ -17,6 +17,7 @@ public:
     bool limitFreq;
     uint64_t minFreq;
     uint64_t maxFreq;
+    bool keypadOpen = false;
 
 private:
     void onPosChange();
@@ -24,6 +25,7 @@ private:
     void incrementDigit(int i);
     void decrementDigit(int i);
     void moveCursorToDigit(int i);
+    void drawTouchKeypad();
 
     ImVec2 widgetPos;
     ImVec2 lastWidgetPos;
@@ -35,4 +37,6 @@ private:
     ImVec2 digitTopMaxs[12];
 
     char buf[100];
+    char inputBuf[64] = { 0 };
+    bool openKeypadRequested = false;
 };

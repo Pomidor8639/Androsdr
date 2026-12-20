@@ -45,11 +45,34 @@ namespace style {
         hugeBuilder.BuildRanges(&hugeRanges);
         
         // Add bigger fonts for frequency select and title
+#ifdef __ANDROID__
+        baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 15.0f * uiScale, NULL, baseRanges.Data);
+        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 28.0f * uiScale, NULL, bigRanges.Data);
+        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 72.0f * uiScale, NULL, hugeRanges.Data);
+#else
         baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 16.0f * uiScale, NULL, baseRanges.Data);
         bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 45.0f * uiScale, NULL, bigRanges.Data);
         hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 128.0f * uiScale, NULL, hugeRanges.Data);
+#endif
 
         return true;
+    }
+
+    void applyTouchStyle() {
+#ifdef __ANDROID__
+        ImGuiStyle& st = ImGui::GetStyle();
+        st.FramePadding = ImVec2(8.0f * uiScale, 7.0f * uiScale);
+        st.ItemSpacing = ImVec2(8.0f * uiScale, 7.0f * uiScale);
+        st.ItemInnerSpacing = ImVec2(6.0f * uiScale, 5.0f * uiScale);
+        st.TouchExtraPadding = ImVec2(4.0f * uiScale, 4.0f * uiScale);
+        st.GrabMinSize = 18.0f * uiScale;
+        st.ScrollbarSize = 14.0f * uiScale;
+        st.FrameRounding = 4.0f * uiScale;
+        st.GrabRounding = 4.0f * uiScale;
+        st.PopupRounding = 6.0f * uiScale;
+        st.ScrollbarRounding = 6.0f * uiScale;
+        st.WindowRounding = 0.0f;
+#endif
     }
 
     void beginDisabled() {

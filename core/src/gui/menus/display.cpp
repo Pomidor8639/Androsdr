@@ -105,11 +105,33 @@ namespace displaymenu {
         updateFFTSpeeds();
 
         // Define and load UI scales
+#ifdef __ANDROID__
+        uiScales.define(0.0f, "Auto (DPI)", 0.0f);
+        uiScales.define(1.0f, "100%", 1.0f);
+        uiScales.define(1.25f, "125%", 1.25f);
+        uiScales.define(1.5f, "150%", 1.5f);
+        uiScales.define(1.75f, "175%", 1.75f);
+        uiScales.define(2.0f, "200%", 2.0f);
+        uiScales.define(2.25f, "225%", 2.25f);
+        uiScales.define(2.5f, "250%", 2.5f);
+        uiScales.define(2.75f, "275%", 2.75f);
+        uiScales.define(3.0f, "300%", 3.0f);
+        uiScales.define(3.5f, "350%", 3.5f);
+        uiScales.define(4.0f, "400%", 4.0f);
+        float cfgScale = core::configManager.conf["uiScale"];
+        if (uiScales.valueExists(cfgScale)) {
+            uiScaleId = uiScales.valueId(cfgScale);
+        }
+        else {
+            uiScaleId = uiScales.valueId(0.0f);
+        }
+#else
         uiScales.define(1.0f, "100%", 1.0f);
         uiScales.define(2.0f, "200%", 2.0f);
         uiScales.define(3.0f, "300%", 3.0f);
         uiScales.define(4.0f, "400%", 4.0f);
         uiScaleId = uiScales.valueId(style::uiScale);
+#endif
     }
 
     void setWaterfallShown(bool shown) {

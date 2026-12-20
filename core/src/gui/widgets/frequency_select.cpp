@@ -4,6 +4,10 @@
 #include <gui/gui.h>
 #include <backend.h>
 #include <utils/hrfreq.h>
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+#include <algorithm>
 
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -89,7 +93,213 @@ void FrequencySelect::moveCursorToDigit(int i) {
     backend::setMouseScreenPos(nxpos, ypos);
 }
 
+void FrequencySelect::drawTouchKeypad() {
+#ifdef __ANDROID__
+    if (openKeypadRequested) {
+        ImGui::OpenPopup("Frequency##sdrpp_freq_keypad");
+        openKeypadRequested = false;
+        keypadOpen = true;
+        // Start with empty input so user can type fresh immediately
+        inputBuf[0] = '\0';
+    }
+
+    ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+    float popupW = std::clamp<float>(displaySize.x * 0.90f, 260.0f * style::uiScale, 360.0f * style::uiScale);
+    ImGui::SetNextWindowPos(ImVec2(displaySize.x * 0.5f, displaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(popupW, 0.0f), ImGuiCond_Always);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+    if (ImGui::BeginPopupModal("Frequency##sdrpp_freq_keypad", &keypadOpen, flags)) {
+        float availW = ImGui::GetContentRegionAvail().x;
+        float spacing = ImGui::GetStyle().ItemSpacing.x;
+        float btnH = 42.0f * style::uiScale;
+
+        // Current frequency readout
+        std::string curStr = hrfreq::toString(frequency) + " Hz";
+        ImGui::TextDisabled("Current: %s", curStr.c_str());
+
+        // Large entry display box
+        ImGui::PushFont(style::bigFont);
+        ImVec2 boxSize(availW, ImGui::GetTextLineHeight() + (12.0f * style::uiScale));
+        ImVec2 pMin = ImGui::GetCursorScreenPos();
+        ImVec2 pMax(pMin.x + boxSize.x, pMin.y + boxSize.y);
+        ImGui::GetWindowDrawList()->AddRectFilled(pMin, pMax, ImGui::GetColorU32(ImGuiCol_FrameBg), 4.0f * style::uiScale);
+        ImGui::GetWindowDrawList()->AddRect(pMin, pMax, ImGui::GetColorU32(ImGuiCol_Border), 4.0f * style::uiScale, 0, style::uiScale);
+        const char* shown = (inputBuf[0] != '\0') ? inputBuf : "0";
+        ImVec2 txtSz = ImGui::CalcTextSize(shown);
+        float tx = std::max<float>(pMin.x + (8.0f * style::uiScale), pMax.x - txtSz.x - (10.0f * style::uiScale));
+        float ty = pMin.y + ((boxSize.y - txtSz.y) * 0.5f);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(tx, ty), ImGui::GetColorU32(inputBuf[0] != '\0' ? ImGuiCol_Text : ImGuiCol_TextDisabled), shown);
+        ImGui::Dummy(boxSize);
+        ImGui::PopFont();
+
+        ImGui::Spacing();
+
+        auto applyUnit = [&](double mult) {
+            if (inputBuf[0] != '\0') {
+                double val = atof(inputBuf) * mult;
+                if (val >= 0.0) {
+                    int64_t newFreq = (int64_t)llround(val);
+                    if (limitFreq) {
+                        newFreq = std::clamp<int64_t>(newFreq, (int64_t)minFreq, (int64_t)maxFreq);
+                    }
+                    setFrequency(newFreq);
+                    frequencyChanged = true;
+                }
+            }
+            keypadOpen = false;
+            ImGui::CloseCurrentPopup();
+        };
+
+        auto appendChar = [&](char c) {
+            size_t len = strlen(inputBuf);
+            if (len >= 18) { return; }
+            if (c == '.' && strchr(inputBuf, '.') != NULL) { return; }
+            inputBuf[len] = c;
+            inputBuf[len + 1] = '\0';
+        };
+
+        // Unit multiplier row (quick enter: e.g. "100.5" + "MHz")
+        float unitW = (availW - (spacing * 3.0f)) / 4.0f;
+        float unitH = 34.0f * style::uiScale;
+        if (ImGui::Button("Hz", ImVec2(unitW, unitH))) { applyUnit(1.0); }
+        ImGui::SameLine();
+        if (ImGui::Button("kHz", ImVec2(unitW, unitH))) { applyUnit(1e3); }
+        ImGui::SameLine();
+        if (ImGui::Button("MHz", ImVec2(unitW, unitH))) { applyUnit(1e6); }
+        ImGui::SameLine();
+        if (ImGui::Button("GHz", ImVec2(unitW, unitH))) { applyUnit(1e9); }
+
+        ImGui::Spacing();
+
+        // 3x4 digit keypad
+        float keyW = (availW - (spacing * 2.0f)) / 3.0f;
+        const char* rows[4][3] = {
+            { "7", "8", "9" },
+            { "4", "5", "6" },
+            { "1", "2", "3" },
+            { ".", "0", "DEL" }
+        };
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 3; c++) {
+                if (c > 0) { ImGui::SameLine(); }
+                const char* label = rows[r][c];
+                if (ImGui::Button(label, ImVec2(keyW, btnH))) {
+                    if (strcmp(label, "DEL") == 0) {
+                        size_t len = strlen(inputBuf);
+                        if (len > 0) { inputBuf[len - 1] = '\0'; }
+                    }
+                    else {
+                        appendChar(label[0]);
+                    }
+                }
+            }
+        }
+
+        ImGui::Spacing();
+
+        // Utility row: Paste / Clear / Cancel / Set (defaults to Hz or MHz if decimal)
+        float utilW = (availW - (spacing * 3.0f)) / 4.0f;
+        float utilH = 34.0f * style::uiScale;
+        if (ImGui::Button("Paste", ImVec2(utilW, utilH))) {
+            const char* clip = ImGui::GetClipboardText();
+            if (clip && clip[0] != '\0') {
+                double newFreq;
+                if (hrfreq::fromString(clip, newFreq)) {
+                    setFrequency((int64_t)llround(fabs(newFreq)));
+                    frequencyChanged = true;
+                    keypadOpen = false;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear", ImVec2(utilW, utilH))) {
+            inputBuf[0] = '\0';
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(utilW, utilH))) {
+            keypadOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("OK", ImVec2(utilW, utilH))) {
+            // Intuitive default: if user typed a decimal (e.g. 100.5) assume MHz, else Hz
+            applyUnit((strchr(inputBuf, '.') != NULL) ? 1e6 : 1.0);
+        }
+
+        ImGui::EndPopup();
+    }
+    else {
+        keypadOpen = false;
+    }
+#endif
+}
+
 void FrequencySelect::draw() {
+#ifdef __ANDROID__
+    auto window = ImGui::GetCurrentWindow();
+    ImU32 disabledColor = ImGui::GetColorU32(ImGuiCol_Text, 0.32f);
+    ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
+    ImU32 bgCol = ImGui::GetColorU32(ImGuiCol_FrameBg, 0.65f);
+    ImU32 borderCol = ImGui::GetColorU32(ImGuiCol_Border, 0.5f);
+
+    // Format the exact same SDR++ 12-digit readout (XXX.XXX.XXX.XXX)
+    ImGui::PushFont(style::bigFont);
+    ImVec2 digitSz = ImGui::CalcTextSize("0");
+    ImVec2 commaSz = ImGui::CalcTextSize(".");
+    float padX = 8.0f * style::uiScale;
+    float padY = 4.0f * style::uiScale;
+    float totalTextW = (12.0f * digitSz.x) + (3.0f * commaSz.x);
+    ImVec2 boxSize(totalTextW + (padX * 2.0f), digitSz.y + (padY * 2.0f));
+
+    ImVec2 minPos = ImGui::GetCursorScreenPos();
+    ImVec2 maxPos(minPos.x + boxSize.x, minPos.y + boxSize.y);
+
+    // Draw clean touchable pill box around the SDR++ digits
+    window->DrawList->AddRectFilled(minPos, maxPos, bgCol, 4.0f * style::uiScale);
+    window->DrawList->AddRect(minPos, maxPos, borderCol, 4.0f * style::uiScale, 0, style::uiScale);
+
+    float drawX = minPos.x + padX;
+    float drawY = minPos.y + padY;
+    bool zeros = true;
+    for (int i = 0; i < 12; i++) {
+        if (digits[i] != 0) { zeros = false; }
+        sprintf(buf, "%d", digits[i]);
+        window->DrawList->AddText(ImVec2(drawX, drawY), zeros ? disabledColor : textColor, buf);
+        drawX += digitSz.x;
+        if ((i + 1) % 3 == 0 && i < 11) {
+            window->DrawList->AddText(ImVec2(drawX, drawY), zeros ? disabledColor : textColor, ".");
+            drawX += commaSz.x;
+        }
+    }
+
+    ImGui::PopFont();
+
+    // Invisible button covers the whole readout cleanly — zero hover/half-digit hacks
+    ImGui::InvisibleButton("##sdrpp_freq_tap_btn", boxSize);
+    if (ImGui::IsItemClicked() && !keypadOpen) {
+        openKeypadRequested = true;
+    }
+
+    digitHovered = false;
+    drawTouchKeypad();
+
+    uint64_t freq = 0;
+    for (int i = 0; i < 12; i++) {
+        freq += (uint64_t)digits[i] * (uint64_t)llround(pow(10.0, 11 - i));
+    }
+
+    uint64_t orig = freq;
+    freq = std::clamp<uint64_t>(freq, minFreq, maxFreq);
+    if (freq != orig && limitFreq) {
+        setFrequency(freq);
+    }
+    else {
+        frequency = orig;
+    }
+    return;
+#else
     auto window = ImGui::GetCurrentWindow();
     auto io = ImGui::GetIO();
     widgetPos = ImGui::GetWindowContentRegionMin();
@@ -243,6 +453,7 @@ void FrequencySelect::draw() {
     ImGui::PopFont();
 
     ImGui::SetCursorPosX(digitBottomMaxs[11].x + (17.0f * style::uiScale));
+#endif
 }
 
 void FrequencySelect::setFrequency(int64_t freq) {

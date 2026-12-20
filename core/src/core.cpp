@@ -24,6 +24,12 @@
 #include <Windows.h>
 #endif
 
+#ifdef __ANDROID__
+#include <android_backend.h>
+#include <cmath>
+#include <algorithm>
+#endif
+
 #ifndef INSTALL_PREFIX
 #ifdef __APPLE__
 #define INSTALL_PREFIX "/usr/local"
@@ -122,7 +128,11 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["snrSmoothing"] = false;
     defConfig["snrSmoothingSpeed"] = 20;
     defConfig["fastFFT"] = false;
+#ifdef __ANDROID__
+    defConfig["fftHeight"] = 0; // Auto (~38% of viewport) until user adjusts divider
+#else
     defConfig["fftHeight"] = 300;
+#endif
     defConfig["fftRate"] = 20;
     defConfig["fftSize"] = 65536;
     defConfig["fftWindow"] = 2;
@@ -141,6 +151,25 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["menuElements"][1]["name"] = "Radio";
     defConfig["menuElements"][1]["open"] = true;
 
+#ifdef __ANDROID__
+    defConfig["menuElements"][2]["name"] = "Recorder";
+    defConfig["menuElements"][2]["open"] = false;
+
+    defConfig["menuElements"][3]["name"] = "Sinks";
+    defConfig["menuElements"][3]["open"] = false;
+
+    defConfig["menuElements"][4]["name"] = "Frequency Manager";
+    defConfig["menuElements"][4]["open"] = false;
+
+    defConfig["menuElements"][5]["name"] = "VFO Color";
+    defConfig["menuElements"][5]["open"] = false;
+
+    defConfig["menuElements"][6]["name"] = "Band Plan";
+    defConfig["menuElements"][6]["open"] = false;
+
+    defConfig["menuElements"][7]["name"] = "Display";
+    defConfig["menuElements"][7]["open"] = false;
+#else
     defConfig["menuElements"][2]["name"] = "Recorder";
     defConfig["menuElements"][2]["open"] = true;
 
@@ -158,6 +187,7 @@ int sdrpp_main(int argc, char* argv[]) {
 
     defConfig["menuElements"][7]["name"] = "Display";
     defConfig["menuElements"][7]["open"] = true;
+#endif
 
     defConfig["menuWidth"] = 300;
     defConfig["min"] = -120.0;
@@ -229,7 +259,7 @@ int sdrpp_main(int argc, char* argv[]) {
     // Themes
     defConfig["theme"] = "Dark";
 #ifdef __ANDROID__
-    defConfig["uiScale"] = 3.0f;
+    defConfig["uiScale"] = 0.0f; // 0.0f = Auto from Android DisplayMetrics.density
 #else
     defConfig["uiScale"] = 1.0f;
 #endif
@@ -245,7 +275,11 @@ int sdrpp_main(int argc, char* argv[]) {
 
     defConfig["selectedOffset"] = "None";
     defConfig["manualOffset"] = 0.0;
+#ifdef __ANDROID__
+    defConfig["showMenu"] = false;
+#else
     defConfig["showMenu"] = true;
+#endif
     defConfig["showWaterfall"] = true;
     defConfig["source"] = "";
     defConfig["decimation"] = 1;
@@ -354,7 +388,21 @@ int sdrpp_main(int argc, char* argv[]) {
     }
 
     // Load UI scaling
+#ifdef __ANDROID__
+    float cfgScale = core::configManager.conf["uiScale"];
+    if (cfgScale <= 0.0f) {
+        float density = backend::getDisplayDensity();
+        // Snap Android density to clean 0.25x steps; phones at ~2.6-3.0x look sharpest around 2.0-2.5x
+        float autoScale = std::round((density * 0.85f) * 4.0f) / 4.0f;
+        style::uiScale = std::clamp<float>(autoScale, 1.0f, 4.0f);
+    }
+    else {
+        style::uiScale = std::clamp<float>(cfgScale, 1.0f, 4.0f);
+    }
+    flog::info("Android UI scale: {0} (config: {1})", style::uiScale, cfgScale);
+#else
     style::uiScale = core::configManager.conf["uiScale"];
+#endif
 
     core::configManager.release(true);
 

@@ -1,4 +1,4 @@
-#include <backend.h>log
+#include <backend.h>
 #include "android_backend.h"
 #include <core.h>
 #include <gui/gui.h>
@@ -28,18 +28,59 @@ namespace backend {
     bool initialized = false;
     bool pauseRendering = false;
     bool exited = false;
+    TouchState touchState;
+    static std::string clipboardBuffer;
+
+    struct JniScope {
+        JNIEnv* env = NULL;
+        bool attached = false;
+        jclass activityClass = NULL;
+
+        JniScope() {
+            if (!app || !app->activity || !app->activity->vm) { return; }
+            JavaVM* vm = app->activity->vm;
+            jint res = vm->GetEnv((void**)&env, JNI_VERSION_1_6);
+            if (res == JNI_EDETACHED) {
+                if (vm->AttachCurrentThread(&env, NULL) == JNI_OK) {
+                    attached = true;
+                }
+                else {
+                    env = NULL;
+                    return;
+                }
+            }
+            else if (res != JNI_OK) {
+                env = NULL;
+                return;
+            }
+            activityClass = env->GetObjectClass(app->activity->clazz);
+        }
+
+        ~JniScope() {
+            if (env && activityClass) {
+                env->DeleteLocalRef(activityClass);
+            }
+            if (attached && app && app->activity && app->activity->vm) {
+                app->activity->vm->DetachCurrentThread();
+            }
+        }
+
+        bool valid() const { return env != NULL && activityClass != NULL; }
+    };
 
     // Forward declaration
     int ShowSoftKeyboardInput();
+    int HideSoftKeyboardInput();
     int PollUnicodeChars();
 
     void doPartialInit() {
         std::string root = (std::string)core::args["root"];
-        backend::init();
+        backend::init(root + "/res");
         style::loadFonts(root + "/res"); // TODO: Don't hardcode, use config
         icons::load(root + "/res");
         thememenu::applyTheme();
         ImGui::GetStyle().ScaleAllSizes(style::uiScale);
+        style::applyTouchStyle();
         gui::mainWindow.setFirstMenuRender();
     }
 
@@ -143,6 +184,14 @@ namespace backend {
         // FIXME: Consider using LoadIniSettingsFromMemory() / SaveIniSettingsToMemory() to save in appropriate location for Android.
         io.IniFilename = NULL;
 
+        // Tell ImGui this is a real touch screen (disables mouse hover assumptions)
+        io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+
+        // Wire Android clipboard
+        io.GetClipboardTextFn = backend::getClipboardText;
+        io.SetClipboardTextFn = backend::setClipboardText;
+        io.ClipboardUserData = NULL;
+
         // Setup Platform/Renderer backends
         ImGui_ImplAndroid_Init(app->window);
         ImGui_ImplOpenGL3_Init("#version 300 es");
@@ -161,7 +210,7 @@ namespace backend {
         // Rendering
         ImGui::Render();
         auto dSize = ImGui::GetIO().DisplaySize;
-        glViewport(0, 0, dSize.x, dSize.y);
+        glViewport(0, 0, (GLsizei)dSize.x, (GLsizei)dSize.y);
         glClearColor(gui::themeManager.clearColor.x, gui::themeManager.clearColor.y, gui::themeManager.clearColor.z, gui::themeManager.clearColor.w);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -199,14 +248,19 @@ namespace backend {
                 ImGuiIO& io = ImGui::GetIO();
                 auto dsize = io.DisplaySize;
 
-                // Poll Unicode characters via JNI
-                // FIXME: do not call this every frame because of JNI overhead
-                PollUnicodeChars();
-
-                // Open on-screen (soft) input if requested by Dear ImGui
+                // Poll Unicode characters via JNI only when text input is active
                 static bool WantTextInputLast = false;
-                if (io.WantTextInput && !WantTextInputLast)
-                ShowSoftKeyboardInput();
+                if (io.WantTextInput) {
+                    PollUnicodeChars();
+                }
+
+                // Open or close on-screen (soft) keyboard when Dear ImGui text focus changes
+                if (io.WantTextInput && !WantTextInputLast) {
+                    ShowSoftKeyboardInput();
+                }
+                else if (!io.WantTextInput && WantTextInputLast) {
+                    HideSoftKeyboardInput();
+                }
                 WantTextInputLast = io.WantTextInput;
 
                 // Render
@@ -218,6 +272,13 @@ namespace backend {
                     gui::mainWindow.draw();
                 }
                 render();
+
+                // Clear per-frame one-shot touch gesture deltas after all widgets consumed them
+                touchState.pinchScaleDelta = 1.0f;
+                touchState.twoFingerPanDeltaX = 0.0f;
+                touchState.singleTapReleased = false;
+                touchState.doubleTapDetected = false;
+                touchState.touchCancelled = false;
             }
             else {
                 std::this_thread::sleep_for(std::chrono::milliseconds(30));
@@ -251,32 +312,78 @@ namespace backend {
     }
 
     int ShowSoftKeyboardInput() {
-        JavaVM* java_vm = app->activity->vm;
-        JNIEnv* java_env = NULL;
-
-        jint jni_return = java_vm->GetEnv((void**)&java_env, JNI_VERSION_1_6);
-        if (jni_return == JNI_ERR)
-            return -1;
-
-        jni_return = java_vm->AttachCurrentThread(&java_env, NULL);
-        if (jni_return != JNI_OK)
-            return -2;
-
-        jclass native_activity_clazz = java_env->GetObjectClass(app->activity->clazz);
-        if (native_activity_clazz == NULL)
-            return -3;
-
-        jmethodID method_id = java_env->GetMethodID(native_activity_clazz, "showSoftInput", "()V");
-        if (method_id == NULL)
-            return -4;
-
-        java_env->CallVoidMethod(app->activity->clazz, method_id);
-
-        jni_return = java_vm->DetachCurrentThread();
-        if (jni_return != JNI_OK)
-            return -5;
-
+        JniScope jni;
+        if (!jni.valid()) { return -1; }
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "showSoftInput", "()V");
+        if (!method_id) { return -2; }
+        jni.env->CallVoidMethod(app->activity->clazz, method_id);
         return 0;
+    }
+
+    int HideSoftKeyboardInput() {
+        JniScope jni;
+        if (!jni.valid()) { return -1; }
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "hideSoftInput", "()V");
+        if (!method_id) { return -2; }
+        jni.env->CallVoidMethod(app->activity->clazz, method_id);
+        return 0;
+    }
+
+    float getDisplayDensity() {
+        JniScope jni;
+        if (!jni.valid()) { return 2.5f; }
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "getDisplayDensity", "()F");
+        if (!method_id) { return 2.5f; }
+        float density = jni.env->CallFloatMethod(app->activity->clazz, method_id);
+        if (density < 1.0f || density > 6.0f) { return 2.5f; }
+        return density;
+    }
+
+    void getSafeInsets(int& left, int& top, int& right, int& bottom) {
+        left = top = right = bottom = 0;
+        JniScope jni;
+        if (!jni.valid()) { return; }
+        jmethodID mLeft = jni.env->GetMethodID(jni.activityClass, "getSafeInsetLeft", "()I");
+        jmethodID mTop = jni.env->GetMethodID(jni.activityClass, "getSafeInsetTop", "()I");
+        jmethodID mRight = jni.env->GetMethodID(jni.activityClass, "getSafeInsetRight", "()I");
+        jmethodID mBottom = jni.env->GetMethodID(jni.activityClass, "getSafeInsetBottom", "()I");
+        if (mLeft) { left = jni.env->CallIntMethod(app->activity->clazz, mLeft); }
+        if (mTop) { top = jni.env->CallIntMethod(app->activity->clazz, mTop); }
+        if (mRight) { right = jni.env->CallIntMethod(app->activity->clazz, mRight); }
+        if (mBottom) { bottom = jni.env->CallIntMethod(app->activity->clazz, mBottom); }
+    }
+
+    const char* getClipboardText(void* userData) {
+        (void)userData;
+        clipboardBuffer.clear();
+        JniScope jni;
+        if (!jni.valid()) { return clipboardBuffer.c_str(); }
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "getClipboardText", "()Ljava/lang/String;");
+        if (!method_id) { return clipboardBuffer.c_str(); }
+        jstring jstr = (jstring)jni.env->CallObjectMethod(app->activity->clazz, method_id);
+        if (jstr) {
+            const char* utf = jni.env->GetStringUTFChars(jstr, NULL);
+            if (utf) {
+                clipboardBuffer = utf;
+                jni.env->ReleaseStringUTFChars(jstr, utf);
+            }
+            jni.env->DeleteLocalRef(jstr);
+        }
+        return clipboardBuffer.c_str();
+    }
+
+    void setClipboardText(void* userData, const char* text) {
+        (void)userData;
+        if (!text) { return; }
+        JniScope jni;
+        if (!jni.valid()) { return; }
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "setClipboardText", "(Ljava/lang/String;)V");
+        if (!method_id) { return; }
+        jstring jstr = jni.env->NewStringUTF(text);
+        if (jstr) {
+            jni.env->CallVoidMethod(app->activity->clazz, method_id, jstr);
+            jni.env->DeleteLocalRef(jstr);
+        }
     }
 
     int getDeviceFD(int& vid, int& pid, const std::vector<DevVIDPID>& allowedVidPids) {
@@ -328,35 +435,17 @@ namespace backend {
     // Therefore, we implement the processing of KeyEvents in MainActivity.kt and poll
     // the resulting Unicode characters here via JNI and send them to Dear ImGui.
     int PollUnicodeChars() {
-        JavaVM* java_vm = app->activity->vm;
-        JNIEnv* java_env = NULL;
-
-        jint jni_return = java_vm->GetEnv((void**)&java_env, JNI_VERSION_1_6);
-        if (jni_return == JNI_ERR)
-            return -1;
-
-        jni_return = java_vm->AttachCurrentThread(&java_env, NULL);
-        if (jni_return != JNI_OK)
-            return -2;
-
-        jclass native_activity_clazz = java_env->GetObjectClass(app->activity->clazz);
-        if (native_activity_clazz == NULL)
-            return -3;
-
-        jmethodID method_id = java_env->GetMethodID(native_activity_clazz, "pollUnicodeChar", "()I");
-        if (method_id == NULL)
-            return -4;
+        JniScope jni;
+        if (!jni.valid()) { return -1; }
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "pollUnicodeChar", "()I");
+        if (method_id == NULL) { return -2; }
 
         // Send the actual characters to Dear ImGui
         ImGuiIO& io = ImGui::GetIO();
         jint unicode_character;
-        while ((unicode_character = java_env->CallIntMethod(app->activity->clazz, method_id)) != 0)
+        while ((unicode_character = jni.env->CallIntMethod(app->activity->clazz, method_id)) != 0) {
             io.AddInputCharacter(unicode_character);
-
-        jni_return = java_vm->DetachCurrentThread();
-        if (jni_return != JNI_OK)
-            return -5;
-
+        }
         return 0;
     }
 

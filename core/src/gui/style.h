@@ -11,6 +11,7 @@ namespace style {
 
     bool setDefaultStyle(std::string resDir);
     bool loadFonts(std::string resDir);
+    void applyTouchStyle();
     void beginDisabled();
     void endDisabled();
     void testtt();

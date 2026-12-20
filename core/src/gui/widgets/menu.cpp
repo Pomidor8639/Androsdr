@@ -95,9 +95,11 @@ bool Menu::draw(bool updateStates) {
             draggedOpt = opt;
             continue;
         }
+#ifndef __ANDROID__
         else if (menuDragged) {
             ImGui::SetTooltip("Menu Order Locked!");
         }
+#endif
 
         // Draw menu header and menu content. There is a lot of boilerplate because the checkbox has to be drawn before the menu, TODO: fix
         if (updateStates) { ImGui::SetNextItemOpen(opt.open); }

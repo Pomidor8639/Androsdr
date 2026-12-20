@@ -26,6 +26,10 @@
 
 #include "imgui.h"
 #include "imgui_impl_android.h"
+#include "../android_backend.h"
+#include <gui/style.h>
+#include <float.h>
+#include <math.h>
 #include <time.h>
 #include <android/native_window.h>
 #include <android/input.h>
@@ -36,6 +40,26 @@
 static double                                   g_Time = 0.0;
 static ANativeWindow*                           g_Window;
 static char                                     g_LogTag[] = "ImGuiExample";
+
+// Touch gesture tracking (replaces PC mouse hover/sticky-cursor emulation)
+static int32_t                                  g_PrimaryPointerId = -1;
+static int                                      g_PointerResetCountdown = 0;
+static bool                                     g_SuppressUntilAllUp = false;
+static float                                    g_LastPinchDist = 0.0f;
+static float                                    g_LastMidX = 0.0f;
+static float                                    g_DownX = 0.0f;
+static float                                    g_DownY = 0.0f;
+static double                                   g_DownTime = 0.0;
+static double                                   g_LastTapTime = 0.0;
+static float                                    g_LastTapX = 0.0f;
+static float                                    g_LastTapY = 0.0f;
+
+static double ImGui_ImplAndroid_NowSec()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ((double)ts.tv_nsec / 1000000000.0);
+}
 
 static ImGuiKey ImGui_ImplAndroid_KeyCodeToImGuiKey(int32_t key_code)
 {
@@ -192,41 +216,208 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
     }
     case AINPUT_EVENT_TYPE_MOTION:
     {
-        int32_t event_action = AMotionEvent_getAction(input_event);
-        int32_t event_pointer_index = (event_action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-        event_action &= AMOTION_EVENT_ACTION_MASK;
+        int32_t raw_action = AMotionEvent_getAction(input_event);
+        int32_t event_pointer_index = (raw_action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+        int32_t event_action = raw_action & AMOTION_EVENT_ACTION_MASK;
+        int32_t pointer_count = (int32_t)AMotionEvent_getPointerCount(input_event);
+        int32_t tool_type = AMotionEvent_getToolType(input_event, event_pointer_index);
+        bool is_mouse = (tool_type == AMOTION_EVENT_TOOL_TYPE_MOUSE);
+
+        backend::touchState.activePointers = pointer_count;
+
+        // Keep physical mouse support cleanly separated from touch gestures
+        if (is_mouse)
+        {
+            switch (event_action)
+            {
+            case AMOTION_EVENT_ACTION_HOVER_MOVE:
+            case AMOTION_EVENT_ACTION_MOVE:
+                io.AddMousePosEvent(AMotionEvent_getX(input_event, event_pointer_index), AMotionEvent_getY(input_event, event_pointer_index));
+                break;
+            case AMOTION_EVENT_ACTION_BUTTON_PRESS:
+            case AMOTION_EVENT_ACTION_BUTTON_RELEASE:
+                {
+                    int32_t button_state = AMotionEvent_getButtonState(input_event);
+                    io.AddMouseButtonEvent(0, (button_state & AMOTION_EVENT_BUTTON_PRIMARY) != 0);
+                    io.AddMouseButtonEvent(1, (button_state & AMOTION_EVENT_BUTTON_SECONDARY) != 0);
+                    io.AddMouseButtonEvent(2, (button_state & AMOTION_EVENT_BUTTON_TERTIARY) != 0);
+                }
+                break;
+            case AMOTION_EVENT_ACTION_SCROLL:
+                io.AddMouseWheelEvent(
+                    AMotionEvent_getAxisValue(input_event, AMOTION_EVENT_AXIS_HSCROLL, event_pointer_index),
+                    AMotionEvent_getAxisValue(input_event, AMOTION_EVENT_AXIS_VSCROLL, event_pointer_index));
+                break;
+            default:
+                break;
+            }
+            return 1;
+        }
+
         switch (event_action)
         {
         case AMOTION_EVENT_ACTION_DOWN:
+        {
+            g_PrimaryPointerId = AMotionEvent_getPointerId(input_event, event_pointer_index);
+            g_SuppressUntilAllUp = false;
+            g_PointerResetCountdown = 0;
+            backend::touchState.pinchActive = false;
+            backend::touchState.touchDown = true;
+
+            float x = AMotionEvent_getX(input_event, event_pointer_index);
+            float y = AMotionEvent_getY(input_event, event_pointer_index);
+            g_DownX = x;
+            g_DownY = y;
+            g_DownTime = ImGui_ImplAndroid_NowSec();
+
+            io.AddMousePosEvent(x, y);
+            io.AddMouseButtonEvent(0, true);
+            break;
+        }
+        case AMOTION_EVENT_ACTION_POINTER_DOWN:
+        {
+            // Entering multi-touch (pinch-to-zoom / two-finger pan):
+            // cancel any active single-finger ImGui press/drag cleanly.
+            if (pointer_count >= 2)
+            {
+                if (!backend::touchState.pinchActive)
+                {
+                    io.AddMouseButtonEvent(0, false);
+                    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                    backend::touchState.touchDown = false;
+                    backend::touchState.pinchActive = true;
+                    g_SuppressUntilAllUp = true;
+                }
+                float x0 = AMotionEvent_getX(input_event, 0);
+                float y0 = AMotionEvent_getY(input_event, 0);
+                float x1 = AMotionEvent_getX(input_event, 1);
+                float y1 = AMotionEvent_getY(input_event, 1);
+                g_LastPinchDist = hypotf(x1 - x0, y1 - y0);
+                g_LastMidX = (x0 + x1) * 0.5f;
+                backend::touchState.pinchCenterX = g_LastMidX;
+            }
+            break;
+        }
+        case AMOTION_EVENT_ACTION_MOVE:
+        {
+            if (pointer_count >= 2 && backend::touchState.pinchActive)
+            {
+                float x0 = AMotionEvent_getX(input_event, 0);
+                float y0 = AMotionEvent_getY(input_event, 0);
+                float x1 = AMotionEvent_getX(input_event, 1);
+                float y1 = AMotionEvent_getY(input_event, 1);
+                float dist = hypotf(x1 - x0, y1 - y0);
+                float midX = (x0 + x1) * 0.5f;
+
+                if (g_LastPinchDist > 8.0f && dist > 8.0f)
+                {
+                    float delta = dist / g_LastPinchDist;
+                    if (delta > 0.25f && delta < 4.0f)
+                    {
+                        backend::touchState.pinchScaleDelta *= delta;
+                    }
+                }
+                backend::touchState.twoFingerPanDeltaX += (midX - g_LastMidX);
+                backend::touchState.pinchCenterX = midX;
+                g_LastPinchDist = dist;
+                g_LastMidX = midX;
+            }
+            else if (!g_SuppressUntilAllUp && g_PrimaryPointerId >= 0)
+            {
+                int32_t idx = -1;
+                for (int32_t i = 0; i < pointer_count; i++)
+                {
+                    if (AMotionEvent_getPointerId(input_event, i) == g_PrimaryPointerId)
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+                if (idx >= 0)
+                {
+                    io.AddMousePosEvent(AMotionEvent_getX(input_event, idx), AMotionEvent_getY(input_event, idx));
+                }
+            }
+            break;
+        }
+        case AMOTION_EVENT_ACTION_POINTER_UP:
+        {
+            int32_t lifted_id = AMotionEvent_getPointerId(input_event, event_pointer_index);
+            if (lifted_id == g_PrimaryPointerId)
+            {
+                g_PrimaryPointerId = -1;
+            }
+            // Wait until remaining pointers also lift before resuming single-finger taps
+            if (pointer_count <= 2)
+            {
+                backend::touchState.pinchActive = false;
+                g_LastPinchDist = 0.0f;
+            }
+            break;
+        }
         case AMOTION_EVENT_ACTION_UP:
-            // Physical mouse buttons (and probably other physical devices) also invoke the actions AMOTION_EVENT_ACTION_DOWN/_UP,
-            // but we have to process them separately to identify the actual button pressed. This is done below via
-            // AMOTION_EVENT_ACTION_BUTTON_PRESS/_RELEASE. Here, we only process "FINGER" input (and "UNKNOWN", as a fallback).
-            if((AMotionEvent_getToolType(input_event, event_pointer_index) == AMOTION_EVENT_TOOL_TYPE_FINGER)
-            || (AMotionEvent_getToolType(input_event, event_pointer_index) == AMOTION_EVENT_TOOL_TYPE_STYLUS)
-            || (AMotionEvent_getToolType(input_event, event_pointer_index) == AMOTION_EVENT_TOOL_TYPE_MOUSE)
-            || (AMotionEvent_getToolType(input_event, event_pointer_index) == AMOTION_EVENT_TOOL_TYPE_UNKNOWN))
+        {
+            float x = AMotionEvent_getX(input_event, event_pointer_index);
+            float y = AMotionEvent_getY(input_event, event_pointer_index);
+            double now = ImGui_ImplAndroid_NowSec();
+
+            if (!g_SuppressUntilAllUp)
             {
-                io.AddMousePosEvent(AMotionEvent_getX(input_event, event_pointer_index), AMotionEvent_getY(input_event, event_pointer_index));
-                io.AddMouseButtonEvent(0, event_action == AMOTION_EVENT_ACTION_DOWN);
+                io.AddMousePosEvent(x, y);
+                io.AddMouseButtonEvent(0, false);
+
+                float moveSlop = 16.0f * style::uiScale;
+                float tapDist = hypotf(x - g_DownX, y - g_DownY);
+                if ((now - g_DownTime) < 0.35 && tapDist < moveSlop)
+                {
+                    backend::touchState.singleTapReleased = true;
+                    float dblDist = hypotf(x - g_LastTapX, y - g_LastTapY);
+                    if ((now - g_LastTapTime) < 0.32 && dblDist < (moveSlop * 2.0f))
+                    {
+                        backend::touchState.doubleTapDetected = true;
+                        g_LastTapTime = 0.0;
+                    }
+                    else
+                    {
+                        g_LastTapTime = now;
+                        g_LastTapX = x;
+                        g_LastTapY = y;
+                    }
+                    backend::touchState.lastTapX = x;
+                    backend::touchState.lastTapY = y;
+                }
+                // Let ImGui process click release this frame, then park cursor off-screen next frame
+                g_PointerResetCountdown = 2;
             }
-            break;
-        case AMOTION_EVENT_ACTION_BUTTON_PRESS:
-        case AMOTION_EVENT_ACTION_BUTTON_RELEASE:
+            else
             {
-                int32_t button_state = AMotionEvent_getButtonState(input_event);
-                io.AddMouseButtonEvent(0, (button_state & AMOTION_EVENT_BUTTON_PRIMARY) != 0);
-                io.AddMouseButtonEvent(1, (button_state & AMOTION_EVENT_BUTTON_SECONDARY) != 0);
-                io.AddMouseButtonEvent(2, (button_state & AMOTION_EVENT_BUTTON_TERTIARY) != 0);
+                io.AddMouseButtonEvent(0, false);
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                g_PointerResetCountdown = 0;
             }
+
+            backend::touchState.touchDown = false;
+            backend::touchState.pinchActive = false;
+            backend::touchState.activePointers = 0;
+            g_PrimaryPointerId = -1;
+            g_SuppressUntilAllUp = false;
+            g_LastPinchDist = 0.0f;
             break;
-        case AMOTION_EVENT_ACTION_HOVER_MOVE: // Hovering: Tool moves while NOT pressed (such as a physical mouse)
-        case AMOTION_EVENT_ACTION_MOVE:       // Touch pointer moves while DOWN
-            io.AddMousePosEvent(AMotionEvent_getX(input_event, event_pointer_index), AMotionEvent_getY(input_event, event_pointer_index));
+        }
+        case AMOTION_EVENT_ACTION_CANCEL:
+        {
+            io.AddMouseButtonEvent(0, false);
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            backend::touchState.touchDown = false;
+            backend::touchState.touchCancelled = true;
+            backend::touchState.pinchActive = false;
+            backend::touchState.activePointers = 0;
+            g_PrimaryPointerId = -1;
+            g_SuppressUntilAllUp = false;
+            g_LastPinchDist = 0.0f;
+            g_PointerResetCountdown = 0;
             break;
-        case AMOTION_EVENT_ACTION_SCROLL:
-            io.AddMouseWheelEvent(AMotionEvent_getAxisValue(input_event, AMOTION_EVENT_AXIS_HSCROLL, event_pointer_index), AMotionEvent_getAxisValue(input_event, AMOTION_EVENT_AXIS_VSCROLL, event_pointer_index));
-            break;
+        }
         default:
             break;
         }
@@ -275,4 +466,14 @@ void ImGui_ImplAndroid_NewFrame()
     double current_time = (double)(current_timespec.tv_sec) + (current_timespec.tv_nsec / 1000000000.0);
     io.DeltaTime = g_Time > 0.0 ? (float)(current_time - g_Time) : (float)(1.0f / 60.0f);
     g_Time = current_time;
+
+    // Clear sticky touch hover position after ImGui has had one full frame to handle the click release
+    if (g_PointerResetCountdown > 0)
+    {
+        g_PointerResetCountdown--;
+        if (g_PointerResetCountdown == 0 && !backend::touchState.touchDown)
+        {
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        }
+    }
 }

@@ -65,5 +65,16 @@ private:
     bool initComplete = false;
     bool autostart = false;
 
+#ifdef __ANDROID__
+    bool showWfControls = false;
+    bool wfControlsInitialized = false;
+    int safeInsetLeft = 0;
+    int safeInsetTop = 0;
+    int safeInsetRight = 0;
+    int safeInsetBottom = 0;
+    float lastInsetWinW = 0.0f;
+    float lastInsetWinH = 0.0f;
+#endif
+
     EventHandler<VFOManager::VFO*> vfoCreatedHandler;
 };

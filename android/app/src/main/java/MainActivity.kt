@@ -6,6 +6,8 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.BroadcastReceiver;
+import android.content.ClipboardManager;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.pm.PackageManager;
@@ -108,14 +110,61 @@ class MainActivity : NativeActivity() {
     }
 
     fun showSoftInput() {
-        val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager;
-        inputMethodManager.showSoftInput(window.decorView, 0);
+        runOnUiThread {
+            val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager;
+            inputMethodManager.showSoftInput(window.decorView, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
     fun hideSoftInput() {
-        val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager;
-        inputMethodManager.hideSoftInputFromWindow(window.decorView.windowToken, 0);
-        hideSystemBars();
+        runOnUiThread {
+            val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager;
+            val token = window.decorView.windowToken;
+            if (token != null) {
+                inputMethodManager.hideSoftInputFromWindow(token, 0);
+            }
+            hideSystemBars();
+        }
+    }
+
+    fun getDisplayDensity(): Float {
+        val density = resources.displayMetrics.density;
+        return if (density < 1.0f) 1.0f else density;
+    }
+
+    fun getSafeInsetLeft(): Int {
+        val cutout = window.decorView.rootWindowInsets?.displayCutout;
+        return cutout?.safeInsetLeft ?: 0;
+    }
+
+    fun getSafeInsetTop(): Int {
+        val cutout = window.decorView.rootWindowInsets?.displayCutout;
+        return cutout?.safeInsetTop ?: 0;
+    }
+
+    fun getSafeInsetRight(): Int {
+        val cutout = window.decorView.rootWindowInsets?.displayCutout;
+        return cutout?.safeInsetRight ?: 0;
+    }
+
+    fun getSafeInsetBottom(): Int {
+        val cutout = window.decorView.rootWindowInsets?.displayCutout;
+        return cutout?.safeInsetBottom ?: 0;
+    }
+
+    fun getClipboardText(): String {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
+        val clip = clipboard.primaryClip ?: return "";
+        if (clip.itemCount <= 0) return "";
+        return clip.getItemAt(0).coerceToText(this)?.toString() ?: "";
+    }
+
+    fun setClipboardText(text: String) {
+        runOnUiThread {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
+            val clip = ClipData.newPlainText("SDR++", text);
+            clipboard.setPrimaryClip(clip);
+        }
     }
 
     // Queue for the Unicode characters to be polled from native code (via pollUnicodeChar())

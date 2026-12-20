@@ -27,6 +27,7 @@ namespace thememenu {
 
         // Apply scaling
         ImGui::GetStyle().ScaleAllSizes(style::uiScale);
+        style::applyTouchStyle();
 
         themeNamesTxt = "";
         for (auto name : themeNames) {

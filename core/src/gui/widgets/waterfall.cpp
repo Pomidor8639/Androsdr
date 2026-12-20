@@ -7,6 +7,9 @@
 #include <utils/flog.h>
 #include <gui/gui.h>
 #include <gui/style.h>
+#ifdef __ANDROID__
+#include <android_backend.h>
+#endif
 
 float DEFAULT_COLOR_MAP[][3] = {
     { 0x00, 0x00, 0x20 },
@@ -95,9 +98,15 @@ namespace ImGui {
         fftMax = 0.0;
         waterfallMin = -70.0;
         waterfallMax = 0.0;
+#ifdef __ANDROID__
+        FFTAreaHeight = 0; // Auto ~38% of available height on first resize
+        newFFTAreaHeight = 0;
+        fftHeight = 200;
+#else
         FFTAreaHeight = 300;
         newFFTAreaHeight = FFTAreaHeight;
         fftHeight = FFTAreaHeight - 50;
+#endif
         dataWidth = 600;
         lastWidgetPos.x = 0;
         lastWidgetPos.y = 0;
@@ -161,13 +170,18 @@ namespace ImGui {
 
         // Data
         if (latestFFT != NULL && fftLines != 0) {
+#ifdef __ANDROID__
+            float traceThickness = std::max<float>(1.0f, 0.85f * style::uiScale);
+#else
+            float traceThickness = 1.0f;
+#endif
             for (int i = 1; i < dataWidth; i++) {
                 double aPos = fftAreaMax.y - ((latestFFT[i - 1] - fftMin) * scaleFactor);
                 double bPos = fftAreaMax.y - ((latestFFT[i] - fftMin) * scaleFactor);
                 aPos = std::clamp<double>(aPos, fftAreaMin.y + 1, fftAreaMax.y);
                 bPos = std::clamp<double>(bPos, fftAreaMin.y + 1, fftAreaMax.y);
                 window->DrawList->AddLine(ImVec2(fftAreaMin.x + i - 1, roundf(aPos)),
-                                          ImVec2(fftAreaMin.x + i, roundf(bPos)), trace, 1.0);
+                                          ImVec2(fftAreaMin.x + i, roundf(bPos)), trace, traceThickness);
                 window->DrawList->AddLine(ImVec2(fftAreaMin.x + i, roundf(bPos)),
                                           ImVec2(fftAreaMin.x + i, fftAreaMax.y), shadow, 1.0);
             }
@@ -175,13 +189,18 @@ namespace ImGui {
 
         // Hold
         if (fftHold && latestFFT != NULL && latestFFTHold != NULL && fftLines != 0) {
+#ifdef __ANDROID__
+            float holdThickness = std::max<float>(1.0f, 0.75f * style::uiScale);
+#else
+            float holdThickness = 1.0f;
+#endif
             for (int i = 1; i < dataWidth; i++) {
                 double aPos = fftAreaMax.y - ((latestFFTHold[i - 1] - fftMin) * scaleFactor);
                 double bPos = fftAreaMax.y - ((latestFFTHold[i] - fftMin) * scaleFactor);
                 aPos = std::clamp<double>(aPos, fftAreaMin.y + 1, fftAreaMax.y);
                 bPos = std::clamp<double>(bPos, fftAreaMin.y + 1, fftAreaMax.y);
                 window->DrawList->AddLine(ImVec2(fftAreaMin.x + i - 1, roundf(aPos)),
-                                          ImVec2(fftAreaMin.x + i, roundf(bPos)), traceHold, 1.0);
+                                          ImVec2(fftAreaMin.x + i, roundf(bPos)), traceHold, holdThickness);
             }
         }
 
@@ -217,6 +236,14 @@ namespace ImGui {
         
         ImVec2 mPos = ImGui::GetMousePos();
 
+#ifdef __ANDROID__
+        // On touch screens there is no permanent mouse cursor hovering the waterfall — always keep VFO guides visible
+        for (auto const& [name, vfo] : vfos) {
+            window->DrawList->AddRectFilled(vfo->wfRectMin, vfo->wfRectMax, vfo->color);
+            if (!vfo->lineVisible) { continue; }
+            window->DrawList->AddLine(vfo->wfLineMin, vfo->wfLineMax, (name == selectedVFO) ? IM_COL32(255, 0, 0, 255) : IM_COL32(255, 255, 0, 255), std::max<float>(1.0f, 0.9f * style::uiScale));
+        }
+#else
         if (IS_IN_AREA(mPos, wfMin, wfMax) && !gui::mainWindow.lockWaterfallControls && !inputHandled) {
             for (auto const& [name, vfo] : vfos) {
                 window->DrawList->AddRectFilled(vfo->wfRectMin, vfo->wfRectMax, vfo->color);
@@ -224,6 +251,7 @@ namespace ImGui {
                 window->DrawList->AddLine(vfo->wfLineMin, vfo->wfLineMax, (name == selectedVFO) ? IM_COL32(255, 0, 0, 255) : IM_COL32(255, 255, 0, 255), style::uiScale);
             }
         }
+#endif
     }
 
     void WaterFall::drawVFOs() {
@@ -252,6 +280,91 @@ namespace ImGui {
         if (selectedVFO != "") {
             selVfo = vfos[selectedVFO];
         }
+
+#ifdef __ANDROID__
+        // Handle multi-touch pinch-to-zoom and two-finger pan directly (no mouse wheel emulation)
+        if (backend::touchState.pinchActive || backend::touchState.pinchScaleDelta != 1.0f || backend::touchState.twoFingerPanDeltaX != 0.0f) {
+            fftResizeSelect = false;
+            freqScaleSelect = false;
+            vfoSelect = false;
+            vfoBorderSelect = false;
+            lastDrag = 0;
+
+            float scaleDelta = backend::touchState.pinchScaleDelta;
+            float panDeltaX = backend::touchState.twoFingerPanDeltaX;
+            float centerX = std::clamp<float>(backend::touchState.pinchCenterX, fftAreaMin.x, fftAreaMax.x);
+            double ratioUnderFinger = (dataWidth > 0) ? ((double)(centerX - fftAreaMin.x) / (double)dataWidth) : 0.5;
+            double freqUnderFinger = lowerFreq + (ratioUnderFinger * viewBandwidth);
+
+            if (scaleDelta != 1.0f && scaleDelta > 0.0f && wholeBandwidth > 1000.0) {
+                double newViewBw = std::clamp<double>(viewBandwidth / (double)scaleDelta, 1000.0, wholeBandwidth);
+                double newLowerFreq = freqUnderFinger - (ratioUnderFinger * newViewBw);
+                double newViewOffset = (newLowerFreq + (newViewBw * 0.5)) - centerFreq;
+                viewBandwidth = newViewBw;
+                viewOffset = newViewOffset;
+
+                double denom = std::max<double>(1.0, wholeBandwidth - 1000.0);
+                double factor = std::clamp<double>((viewBandwidth - 1000.0) / denom, 0.0, 1.0);
+                gui::mainWindow.setViewBandwidthSlider((float)sqrt(factor));
+            }
+
+            if (panDeltaX != 0.0f && dataWidth > 0) {
+                viewOffset -= (double)panDeltaX * (viewBandwidth / (double)dataWidth);
+            }
+
+            if (viewOffset + (viewBandwidth / 2.0) > wholeBandwidth / 2.0) {
+                double freqOffset = (viewOffset + (viewBandwidth / 2.0)) - (wholeBandwidth / 2.0);
+                viewOffset = (wholeBandwidth / 2.0) - (viewBandwidth / 2.0);
+                if (!centerFrequencyLocked) {
+                    centerFreq += freqOffset;
+                    centerFreqMoved = true;
+                }
+            }
+            if (viewOffset - (viewBandwidth / 2.0) < -(wholeBandwidth / 2.0)) {
+                double freqOffset = (viewOffset - (viewBandwidth / 2.0)) + (wholeBandwidth / 2.0);
+                viewOffset = (viewBandwidth / 2.0) - (wholeBandwidth / 2.0);
+                if (!centerFrequencyLocked) {
+                    centerFreq += freqOffset;
+                    centerFreqMoved = true;
+                }
+            }
+
+            lowerFreq = (centerFreq + viewOffset) - (viewBandwidth / 2.0);
+            upperFreq = (centerFreq + viewOffset) + (viewBandwidth / 2.0);
+            range = findBestRange(viewBandwidth, maxHSteps);
+            updateAllVFOs();
+            if (_fullUpdate) { updateWaterfallFb(); }
+            return;
+        }
+
+        // Double-tap on FFT or waterfall toggles between zoomed-in VFO view and full span
+        if (backend::touchState.doubleTapDetected) {
+            ImVec2 tapPos(backend::touchState.lastTapX, backend::touchState.lastTapY);
+            if (IS_IN_AREA(tapPos, fftAreaMin, fftAreaMax) || IS_IN_AREA(tapPos, wfMin, wfMax)) {
+                if (viewBandwidth < wholeBandwidth * 0.95) {
+                    viewBandwidth = wholeBandwidth;
+                    viewOffset = 0.0;
+                    gui::mainWindow.setViewBandwidthSlider(1.0f);
+                }
+                else if (wholeBandwidth > 20000.0) {
+                    viewBandwidth = std::max<double>(1000.0, wholeBandwidth * 0.25);
+                    if (selVfo != NULL) {
+                        viewOffset = std::clamp<double>(selVfo->centerOffset, (viewBandwidth / 2.0) - (wholeBandwidth / 2.0), (wholeBandwidth / 2.0) - (viewBandwidth / 2.0));
+                    }
+                    double denom = std::max<double>(1.0, wholeBandwidth - 1000.0);
+                    double factor = std::clamp<double>((viewBandwidth - 1000.0) / denom, 0.0, 1.0);
+                    gui::mainWindow.setViewBandwidthSlider((float)sqrt(factor));
+                }
+                lowerFreq = (centerFreq + viewOffset) - (viewBandwidth / 2.0);
+                upperFreq = (centerFreq + viewOffset) + (viewBandwidth / 2.0);
+                range = findBestRange(viewBandwidth, maxHSteps);
+                updateAllVFOs();
+                if (_fullUpdate) { updateWaterfallFb(); }
+                return;
+            }
+        }
+#endif
+
         ImVec2 mousePos = ImGui::GetMousePos();
         ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
         ImVec2 dragOrigin(mousePos.x - drag.x, mousePos.y - drag.y);
@@ -260,7 +373,12 @@ namespace ImGui {
         bool mouseClicked = ImGui::ButtonBehavior(ImRect(fftAreaMin, wfMax), GetID("WaterfallID"), &mouseHovered, &mouseHeld,
                                                   ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_PressedOnClick);
 
-        mouseInFFTResize = (dragOrigin.x > widgetPos.x && dragOrigin.x < widgetPos.x + widgetSize.x && dragOrigin.y >= widgetPos.y + newFFTAreaHeight - (2.0f * style::uiScale) && dragOrigin.y <= widgetPos.y + newFFTAreaHeight + (2.0f * style::uiScale));
+#ifdef __ANDROID__
+        float resizeHalfBand = 12.0f * style::uiScale;
+#else
+        float resizeHalfBand = 2.0f * style::uiScale;
+#endif
+        mouseInFFTResize = (dragOrigin.x > widgetPos.x && dragOrigin.x < widgetPos.x + widgetSize.x && dragOrigin.y >= widgetPos.y + newFFTAreaHeight - resizeHalfBand && dragOrigin.y <= widgetPos.y + newFFTAreaHeight + resizeHalfBand);
         mouseInFreq = IS_IN_AREA(dragOrigin, freqAreaMin, freqAreaMax);
         mouseInFFT = IS_IN_AREA(dragOrigin, fftAreaMin, fftAreaMax);
         mouseInWaterfall = IS_IN_AREA(dragOrigin, wfMin, wfMax);
@@ -297,7 +415,9 @@ namespace ImGui {
 
         // If the mouse was clicked anywhere in the waterfall, check if the resize was clicked
         if (mouseInFFTResize) {
+#ifndef __ANDROID__
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+#endif
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
                 fftResizeSelect = true;
                 targetFound = true;
@@ -348,17 +468,26 @@ namespace ImGui {
 
         // If the FFT resize bar was selected, resize FFT accordingly
         if (fftResizeSelect) {
+#ifndef __ANDROID__
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
             newFFTAreaHeight = mousePos.y - widgetPos.y;
             newFFTAreaHeight = std::clamp<float>(newFFTAreaHeight, 150, widgetSize.y - 50);
+#else
+            newFFTAreaHeight = mousePos.y - widgetPos.y;
+            float minFftArea = 100.0f * style::uiScale;
+            float maxFftArea = std::max<float>(minFftArea, widgetSize.y - (80.0f * style::uiScale));
+            newFFTAreaHeight = std::clamp<float>(newFFTAreaHeight, minFftArea, maxFftArea);
+#endif
             ImGui::GetForegroundDrawList()->AddLine(ImVec2(widgetPos.x, newFFTAreaHeight + widgetPos.y), ImVec2(widgetEndPos.x, newFFTAreaHeight + widgetPos.y),
-                                                    ImGui::GetColorU32(ImGuiCol_SeparatorActive), style::uiScale);
+                                                    ImGui::GetColorU32(ImGuiCol_SeparatorActive), std::max<float>(2.0f, style::uiScale));
             return;
         }
 
         // If a vfo border is selected, resize VFO accordingly
         if (vfoBorderSelect) {
+#ifndef __ANDROID__
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+#endif
             double dist = (relatedVfo->reference == REF_CENTER) ? fabsf(mousePos.x - relatedVfo->lineMin.x) : (mousePos.x - relatedVfo->lineMin.x);
             if (relatedVfo->reference == REF_UPPER) { dist = -dist; }
             double hzDist = dist * (viewBandwidth / (double)dataWidth);
@@ -373,7 +502,9 @@ namespace ImGui {
 
         // If the frequency scale is selected, move it
         if (freqScaleSelect) {
+#ifndef __ANDROID__
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+#endif
             double deltax = drag.x - lastDrag;
             lastDrag = drag.x;
             double viewDelta = deltax * (viewBandwidth / (double)dataWidth);
@@ -407,6 +538,7 @@ namespace ImGui {
             return;
         }
 
+#ifndef __ANDROID__
         // If the mouse wheel is moved on the frequency scale
         if (mouseWheel != 0 && mouseInFreq) {
             viewOffset -= (double)mouseWheel * viewBandwidth / 20.0;
@@ -461,6 +593,7 @@ namespace ImGui {
             }
             return;
         }
+#endif
 
         // Finally, if nothing else was selected, just move the VFO
         if ((VFOMoveSingleClick ? ImGui::IsMouseClicked(ImGuiMouseButton_Left) : ImGui::IsMouseDown(ImGuiMouseButton_Left)) && (mouseInFFT | mouseInWaterfall) && (mouseMoved || hoveredVFOName == "")) {
@@ -474,6 +607,7 @@ namespace ImGui {
                 }
             }
         }
+#ifndef __ANDROID__
         else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             // Check if a VFO is hovered. If yes, show tooltip
             for (auto const& [name, _vfo] : vfos) {
@@ -553,6 +687,7 @@ namespace ImGui {
             selectedVFO = found ? next : highest;
             selectedVFOChanged = true;
         }
+#endif
     }
 
     bool WaterFall::calculateVFOSignalInfo(float* fftLine, WaterfallVFO* _vfo, float& strength, float& snr) {
@@ -726,15 +861,27 @@ namespace ImGui {
         int lastWaterfallHeight = waterfallHeight;
 
         if (waterfallVisible) {
+#ifdef __ANDROID__
+            int minFftArea = (int)(100.0f * style::uiScale);
+            int maxFftArea = std::max<int>(minFftArea, (int)(widgetSize.y - (80.0f * style::uiScale)));
+            if (FFTAreaHeight <= 0) {
+                FFTAreaHeight = (int)(widgetSize.y * 0.38f);
+            }
+            FFTAreaHeight = std::clamp<int>(FFTAreaHeight, minFftArea, maxFftArea);
+            newFFTAreaHeight = FFTAreaHeight;
+            fftHeight = std::max<int>(32, FFTAreaHeight - (int)(50.0f * style::uiScale));
+            waterfallHeight = std::max<int>(32, (int)widgetSize.y - fftHeight - (int)(50.0f * style::uiScale) - 2);
+#else
             FFTAreaHeight = std::min<int>(FFTAreaHeight, widgetSize.y - (50.0f * style::uiScale));
             newFFTAreaHeight = FFTAreaHeight;
             fftHeight = FFTAreaHeight - (50.0f * style::uiScale);
             waterfallHeight = widgetSize.y - fftHeight - (50.0f * style::uiScale) - 2;
+#endif
         }
         else {
-            fftHeight = widgetSize.y - (50.0f * style::uiScale);
+            fftHeight = std::max<int>(32, (int)(widgetSize.y - (50.0f * style::uiScale)));
         }
-        dataWidth = widgetSize.x - (60.0f * style::uiScale);
+        dataWidth = std::max<int>(32, (int)(widgetSize.x - (56.0f * style::uiScale)));
 
         if (waterfallVisible) {
             // Raw FFT resize
@@ -865,6 +1012,37 @@ namespace ImGui {
         if (bandplan != NULL && bandplanVisible) {
             drawBandPlan();
         }
+
+#ifdef __ANDROID__
+        // Subtle drag-handle indicator centered on the FFT/Waterfall divider
+        if (waterfallVisible) {
+            float handleW = 42.0f * style::uiScale;
+            float handleH = 3.5f * style::uiScale;
+            float midX = widgetPos.x + (widgetSize.x * 0.5f);
+            float divY = freqAreaMax.y;
+            window->DrawList->AddRectFilled(
+                ImVec2(midX - (handleW * 0.5f), divY - (handleH * 0.5f)),
+                ImVec2(midX + (handleW * 0.5f), divY + (handleH * 0.5f)),
+                IM_COL32(180, 180, 180, 130),
+                handleH * 0.5f);
+        }
+
+        // Compact VFO status badge inside top-right corner of FFT area (replaces PC Ctrl+Hover tooltip)
+        if (selectedVFO != "" && vfos.find(selectedVFO) != vfos.end()) {
+            WaterfallVFO* sel = vfos[selectedVFO];
+            char bwBuf[64];
+            char badge[128];
+            printAndScale(sel->bandwidth, bwBuf);
+            snprintf(badge, sizeof(badge), "%s  %sHz  %.0fdB", selectedVFO.c_str(), bwBuf, selectedVFOSNR);
+            ImVec2 txtSz = ImGui::CalcTextSize(badge);
+            float padX = 6.0f * style::uiScale;
+            float padY = 3.0f * style::uiScale;
+            ImVec2 bMax(fftAreaMax.x - (6.0f * style::uiScale), fftAreaMin.y + txtSz.y + (padY * 2.0f) + (4.0f * style::uiScale));
+            ImVec2 bMin(bMax.x - txtSz.x - (padX * 2.0f), fftAreaMin.y + (4.0f * style::uiScale));
+            window->DrawList->AddRectFilled(bMin, bMax, IM_COL32(0, 0, 0, 150), 4.0f * style::uiScale);
+            window->DrawList->AddText(ImVec2(bMin.x + padX, bMin.y + padY), ImGui::GetColorU32(ImGuiCol_Text), badge);
+        }
+#endif
 
         if (!waterfallVisible) {
             buf_mtx.unlock();
@@ -1124,10 +1302,15 @@ namespace ImGui {
             vfo->wfRectMax = ImVec2(vfo->rectMax.x, wfMax.y);
             vfo->wfLineMin = ImVec2(vfo->lineMin.x, wfMin.y - 1);
             vfo->wfLineMax = ImVec2(vfo->lineMax.x, wfMax.y - 1);
-            vfo->wfLbwSelMin = ImVec2(vfo->wfRectMin.x - 2, vfo->wfRectMin.y);
-            vfo->wfLbwSelMax = ImVec2(vfo->wfRectMin.x + 2, vfo->wfRectMax.y);
-            vfo->wfRbwSelMin = ImVec2(vfo->wfRectMax.x - 2, vfo->wfRectMin.y);
-            vfo->wfRbwSelMax = ImVec2(vfo->wfRectMax.x + 2, vfo->wfRectMax.y);
+#ifdef __ANDROID__
+            float wfGrip = 14.0f * style::uiScale;
+#else
+            float wfGrip = 2.0f;
+#endif
+            vfo->wfLbwSelMin = ImVec2(vfo->wfRectMin.x - wfGrip, vfo->wfRectMin.y);
+            vfo->wfLbwSelMax = ImVec2(vfo->wfRectMin.x + wfGrip, vfo->wfRectMax.y);
+            vfo->wfRbwSelMin = ImVec2(vfo->wfRectMax.x - wfGrip, vfo->wfRectMin.y);
+            vfo->wfRbwSelMax = ImVec2(vfo->wfRectMax.x + wfGrip, vfo->wfRectMax.y);
             vfo->redrawRequired = false;
         }
     }
@@ -1344,7 +1527,11 @@ namespace ImGui {
         rectMin = ImVec2(gui::waterfall.fftAreaMin.x + left, gui::waterfall.fftAreaMin.y + 1);
         rectMax = ImVec2(gui::waterfall.fftAreaMin.x + right + 1, gui::waterfall.fftAreaMax.y);
 
+#ifdef __ANDROID__
+        float gripSize = 14.0f * style::uiScale;
+#else
         float gripSize = 2.0f * style::uiScale;
+#endif
         lbwSelMin = ImVec2(rectMin.x - gripSize, rectMin.y);
         lbwSelMax = ImVec2(rectMin.x + gripSize, rectMax.y);
         rbwSelMin = ImVec2(rectMax.x - gripSize, rectMin.y);
@@ -1364,6 +1551,7 @@ namespace ImGui {
             window->DrawList->AddRectFilled(notchMin, notchMax, IM_COL32(255, 0, 0, 127));
         }
 
+#ifndef __ANDROID__
         if (!gui::mainWindow.lockWaterfallControls && !gui::waterfall.inputHandled) {
             ImVec2 mousePos = ImGui::GetMousePos();
             if (rectMax.x - rectMin.x < 10) { return; }
@@ -1380,6 +1568,7 @@ namespace ImGui {
                 }
             }
         }
+#endif
     };
 
     void WaterFall::showWaterfall() {
