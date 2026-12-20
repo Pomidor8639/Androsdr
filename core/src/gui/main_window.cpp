@@ -595,9 +595,9 @@ void MainWindow::draw() {
 
         // Compute dynamic slider height so all 3 fit cleanly inside the rail with zero clipping
         float itemSpY = ImGui::GetStyle().ItemSpacing.y;
-        float remainingH = std::max<float>(100.0f, ImGui::GetContentRegionAvail().y);
+        float remainingH = std::max<float>(100.0f, ImGui::GetContentRegionAvail().y - (4.0f * style::uiScale));
         float labelH = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-        float perSliderH = std::clamp<float>(((remainingH - (itemSpY * 3.0f)) / 3.0f) - labelH, 28.0f * style::uiScale, 150.0f * style::uiScale);
+        float perSliderH = std::clamp<float>(((remainingH - (itemSpY * 4.0f)) / 3.0f) - labelH, 24.0f * style::uiScale, 150.0f * style::uiScale);
         float sliderW = std::clamp<float>(cAvailW - (6.0f * style::uiScale), 26.0f * style::uiScale, 38.0f * style::uiScale);
         float sliderX = ImGui::GetCursorPosX() + ((cAvailW - sliderW) * 0.5f);
 

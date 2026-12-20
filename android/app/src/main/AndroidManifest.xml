@@ -11,6 +11,7 @@
         <activity
             android:name="org.sdrpp.sdrpp.MainActivity"
             android:icon="@mipmap/ic_launcher"
+            android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize">
             <meta-data android:name="android.app.lib_name" android:value="sdrpp_core" />
