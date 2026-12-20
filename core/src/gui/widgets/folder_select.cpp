@@ -36,7 +36,7 @@ bool FolderSelect::render(std::string id) {
     _pathChanged |= pathChanged;
     pathChanged = false;
     return _pathChanged;
-#endif
+#else
 
     float buttonWidth = ImGui::CalcTextSize("...").x + 20.0f;
     bool lastPathValid = pathValid;
@@ -68,6 +68,7 @@ bool FolderSelect::render(std::string id) {
     _pathChanged |= pathChanged;
     pathChanged = false;
     return _pathChanged;
+#endif
 }
 
 void FolderSelect::setPath(std::string path, bool markChanged) {
