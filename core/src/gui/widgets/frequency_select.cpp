@@ -248,8 +248,8 @@ void FrequencySelect::draw() {
     ImGui::PushFont(style::bigFont);
     ImVec2 digitSz = ImGui::CalcTextSize("0");
     ImVec2 commaSz = ImGui::CalcTextSize(".");
-    float padX = 8.0f * style::uiScale;
-    float padY = 4.0f * style::uiScale;
+    float padX = 6.0f * style::uiScale;
+    float padY = 3.0f * style::uiScale;
     float totalTextW = (12.0f * digitSz.x) + (3.0f * commaSz.x);
     ImVec2 boxSize(totalTextW + (padX * 2.0f), digitSz.y + (padY * 2.0f));
 

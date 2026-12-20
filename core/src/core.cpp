@@ -65,7 +65,7 @@ namespace core {
 
 // main
 int sdrpp_main(int argc, char* argv[]) {
-    flog::info("SDR++ v" VERSION_STR);
+    flog::info("AndroSDR v" VERSION_STR);
 
 #ifdef IS_MACOS_BUNDLE
     // If this is a MacOS .app, CD to the correct directory
@@ -392,12 +392,12 @@ int sdrpp_main(int argc, char* argv[]) {
     float cfgScale = core::configManager.conf["uiScale"];
     if (cfgScale <= 0.0f) {
         float density = backend::getDisplayDensity();
-        // Snap Android density to clean 0.25x steps; phones at ~2.6-3.0x look sharpest around 2.0-2.5x
-        float autoScale = std::round((density * 0.85f) * 4.0f) / 4.0f;
-        style::uiScale = std::clamp<float>(autoScale, 1.0f, 4.0f);
+        // Keep Android UI compact, sharp and proportional (e.g. 440dpi / 2.75x -> 1.75x)
+        float autoScale = std::round((density * 0.65f) * 4.0f) / 4.0f;
+        style::uiScale = std::clamp<float>(autoScale, 1.0f, 3.0f);
     }
     else {
-        style::uiScale = std::clamp<float>(cfgScale, 1.0f, 4.0f);
+        style::uiScale = std::clamp<float>(cfgScale, 1.0f, 3.0f);
     }
     flog::info("Android UI scale: {0} (config: {1})", style::uiScale, cfgScale);
 #else

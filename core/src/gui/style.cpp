@@ -40,15 +40,15 @@ namespace style {
 
         // Create huge font range
         ImFontGlyphRangesBuilder hugeBuilder;
-        const ImWchar hugeRange[] = { 'S', 'S', 'D', 'D', 'R', 'R', '+', '+', ' ', ' ', 0 };
+        const ImWchar hugeRange[] = { 'A', 'A', 'D', 'D', 'R', 'R', 'S', 'S', 'd', 'd', 'n', 'n', 'o', 'o', 'r', 'r', '+', '+', ' ', ' ', 0 };
         hugeBuilder.AddRanges(hugeRange);
         hugeBuilder.BuildRanges(&hugeRanges);
         
         // Add bigger fonts for frequency select and title
 #ifdef __ANDROID__
-        baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 15.0f * uiScale, NULL, baseRanges.Data);
-        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 28.0f * uiScale, NULL, bigRanges.Data);
-        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 72.0f * uiScale, NULL, hugeRanges.Data);
+        baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 14.0f * uiScale, NULL, baseRanges.Data);
+        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 25.0f * uiScale, NULL, bigRanges.Data);
+        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 56.0f * uiScale, NULL, hugeRanges.Data);
 #else
         baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 16.0f * uiScale, NULL, baseRanges.Data);
         bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 45.0f * uiScale, NULL, bigRanges.Data);
@@ -61,16 +61,17 @@ namespace style {
     void applyTouchStyle() {
 #ifdef __ANDROID__
         ImGuiStyle& st = ImGui::GetStyle();
-        st.FramePadding = ImVec2(8.0f * uiScale, 7.0f * uiScale);
-        st.ItemSpacing = ImVec2(8.0f * uiScale, 7.0f * uiScale);
-        st.ItemInnerSpacing = ImVec2(6.0f * uiScale, 5.0f * uiScale);
-        st.TouchExtraPadding = ImVec2(4.0f * uiScale, 4.0f * uiScale);
-        st.GrabMinSize = 18.0f * uiScale;
-        st.ScrollbarSize = 14.0f * uiScale;
-        st.FrameRounding = 4.0f * uiScale;
-        st.GrabRounding = 4.0f * uiScale;
-        st.PopupRounding = 6.0f * uiScale;
-        st.ScrollbarRounding = 6.0f * uiScale;
+        st.WindowPadding = ImVec2(6.0f * uiScale, 6.0f * uiScale);
+        st.FramePadding = ImVec2(6.0f * uiScale, 4.5f * uiScale);
+        st.ItemSpacing = ImVec2(6.0f * uiScale, 5.0f * uiScale);
+        st.ItemInnerSpacing = ImVec2(5.0f * uiScale, 4.0f * uiScale);
+        st.TouchExtraPadding = ImVec2(2.0f * uiScale, 2.0f * uiScale);
+        st.GrabMinSize = 14.0f * uiScale;
+        st.ScrollbarSize = 10.0f * uiScale;
+        st.FrameRounding = 3.5f * uiScale;
+        st.GrabRounding = 3.5f * uiScale;
+        st.PopupRounding = 5.0f * uiScale;
+        st.ScrollbarRounding = 5.0f * uiScale;
         st.WindowRounding = 0.0f;
 #endif
     }

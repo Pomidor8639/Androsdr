@@ -28,7 +28,12 @@ bool Menu::draw(bool updateStates) {
     bool changed = false;
     float menuWidth = ImGui::GetContentRegionAvail().x;
     ImGuiWindow* window = ImGui::GetCurrentWindow();
+#ifdef __ANDROID__
+    float frameH = ImGui::GetFrameHeight();
+    ImVec2 checkboxOffset = ImVec2(menuWidth - frameH, -frameH - ImGui::GetStyle().ItemSpacing.y);
+#else
     ImVec2 checkboxOffset = ImVec2(menuWidth - ImGui::GetTextLineHeight() - (6.0f * style::uiScale), - ImGui::GetTextLineHeight() - (10.0f * style::uiScale));
+#endif
 
     int displayedCount = 0;
     int rawId = 0;
@@ -74,7 +79,12 @@ bool Menu::draw(bool updateStates) {
 
         ImRect orginalRect = window->WorkRect;
         if (item.inst != NULL) {
+#ifdef __ANDROID__
+            float frameH2 = ImGui::GetFrameHeight();
+            window->WorkRect = ImRect(orginalRect.Min, ImVec2(orginalRect.Max.x - frameH2 - ImGui::GetStyle().ItemInnerSpacing.x, orginalRect.Max.y));
+#else
             window->WorkRect = ImRect(orginalRect.Min, ImVec2(orginalRect.Max.x - ImGui::GetTextLineHeight() - (6.0f * style::uiScale), orginalRect.Max.y));
+#endif
         }
 
         ImVec2 posMin = ImGui::GetCursorScreenPos();

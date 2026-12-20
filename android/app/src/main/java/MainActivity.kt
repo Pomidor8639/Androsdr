@@ -55,7 +55,7 @@ private val usbReceiver = object : BroadcastReceiver() {
 }
 
 class MainActivity : NativeActivity() {
-    private val TAG : String = "SDR++";
+    private val TAG : String = "AndroSDR";
     public var usbManager : UsbManager? = null;
     public var SDR_device : UsbDevice? = null;
     public var SDR_conn : UsbDeviceConnection? = null;
@@ -162,7 +162,7 @@ class MainActivity : NativeActivity() {
     fun setClipboardText(text: String) {
         runOnUiThread {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
-            val clip = ClipData.newPlainText("SDR++", text);
+            val clip = ClipData.newPlainText("AndroSDR", text);
             clipboard.setPrimaryClip(clip);
         }
     }

@@ -12,6 +12,31 @@ FolderSelect::FolderSelect(std::string defaultPath) {
 bool FolderSelect::render(std::string id) {
     bool _pathChanged = false;
     float menuColumnWidth = ImGui::GetContentRegionAvail().x;
+#ifdef __ANDROID__
+    // Desktop folder dialogs are unavailable on Android — use full-width path input
+    bool lastPathValid = pathValid;
+    if (!lastPathValid) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+    }
+    ImGui::SetNextItemWidth(menuColumnWidth);
+    if (ImGui::InputText(id.c_str(), strPath, 2047)) {
+        path = std::string(strPath);
+        std::string expandedPath = expandString(strPath);
+        if (!std::filesystem::is_directory(expandedPath)) {
+            pathValid = false;
+        }
+        else {
+            pathValid = true;
+            _pathChanged = true;
+        }
+    }
+    if (!lastPathValid) {
+        ImGui::PopStyleColor();
+    }
+    _pathChanged |= pathChanged;
+    pathChanged = false;
+    return _pathChanged;
+#endif
 
     float buttonWidth = ImGui::CalcTextSize("...").x + 20.0f;
     bool lastPathValid = pathValid;
