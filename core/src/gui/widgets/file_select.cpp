@@ -1,6 +1,8 @@
 #include <gui/widgets/file_select.h>
 #include <regex>
 #include <filesystem>
+#include <algorithm>
+#include <cstring>
 #include <gui/file_dialogs.h>
 #include <core.h>
 
@@ -23,7 +25,8 @@ bool FileSelect::render(std::string id) {
     if (ImGui::InputText(id.c_str(), strPath, 2047)) {
         path = std::string(strPath);
         std::string expandedPath = expandString(strPath);
-        if (!std::filesystem::is_regular_file(expandedPath)) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(expandedPath, ec) || ec) {
             pathValid = false;
         }
         else {
@@ -44,11 +47,12 @@ bool FileSelect::render(std::string id) {
     if (!lastPathValid) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
     }
-    ImGui::SetNextItemWidth(menuColumnWidth - buttonWidth);
+    ImGui::SetNextItemWidth(std::max<float>(32.0f, menuColumnWidth - buttonWidth));
     if (ImGui::InputText(id.c_str(), strPath, 2047)) {
         path = std::string(strPath);
         std::string expandedPath = expandString(strPath);
-        if (!std::filesystem::is_regular_file(expandedPath)) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(expandedPath, ec) || ec) {
             pathValid = false;
         }
         else {
@@ -75,9 +79,11 @@ bool FileSelect::render(std::string id) {
 void FileSelect::setPath(std::string path, bool markChanged) {
     this->path = path;
     std::string expandedPath = expandString(path);
-    pathValid = std::filesystem::is_regular_file(expandedPath);
+    std::error_code ec;
+    pathValid = std::filesystem::is_regular_file(expandedPath, ec) && !ec;
     if (markChanged) { pathChanged = true; }
-    strcpy(strPath, path.c_str());
+    strncpy(strPath, path.c_str(), sizeof(strPath) - 1);
+    strPath[sizeof(strPath) - 1] = '\0';
 }
 
 std::string FileSelect::expandString(std::string input) {
@@ -95,10 +101,12 @@ void FileSelect::worker() {
 
     if (res.size() > 0) {
         path = res[0];
-        strcpy(strPath, path.c_str());
+        strncpy(strPath, path.c_str(), sizeof(strPath) - 1);
+        strPath[sizeof(strPath) - 1] = '\0';
         pathChanged = true;
     }
 
-    pathValid = std::filesystem::is_regular_file(expandString(path));
+    std::error_code ec;
+    pathValid = std::filesystem::is_regular_file(expandString(path), ec) && !ec;
     dialogOpen = false;
 }

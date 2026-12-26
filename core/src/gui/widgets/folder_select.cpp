@@ -1,6 +1,8 @@
 #include <gui/widgets/folder_select.h>
 #include <regex>
 #include <filesystem>
+#include <algorithm>
+#include <cstring>
 #include <gui/file_dialogs.h>
 #include <core.h>
 
@@ -22,7 +24,8 @@ bool FolderSelect::render(std::string id) {
     if (ImGui::InputText(id.c_str(), strPath, 2047)) {
         path = std::string(strPath);
         std::string expandedPath = expandString(strPath);
-        if (!std::filesystem::is_directory(expandedPath)) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(expandedPath, ec) || ec) {
             pathValid = false;
         }
         else {
@@ -43,11 +46,12 @@ bool FolderSelect::render(std::string id) {
     if (!lastPathValid) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
     }
-    ImGui::SetNextItemWidth(menuColumnWidth - buttonWidth);
+    ImGui::SetNextItemWidth(std::max<float>(32.0f, menuColumnWidth - buttonWidth));
     if (ImGui::InputText(id.c_str(), strPath, 2047)) {
         path = std::string(strPath);
         std::string expandedPath = expandString(strPath);
-        if (!std::filesystem::is_directory(expandedPath)) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(expandedPath, ec) || ec) {
             pathValid = false;
         }
         else {
@@ -74,9 +78,11 @@ bool FolderSelect::render(std::string id) {
 void FolderSelect::setPath(std::string path, bool markChanged) {
     this->path = path;
     std::string expandedPath = expandString(path);
-    pathValid = std::filesystem::is_directory(expandedPath);
+    std::error_code ec;
+    pathValid = std::filesystem::is_directory(expandedPath, ec) && !ec;
     if (markChanged) { pathChanged = true; }
-    strcpy(strPath, path.c_str());
+    strncpy(strPath, path.c_str(), sizeof(strPath) - 1);
+    strPath[sizeof(strPath) - 1] = '\0';
 }
 
 std::string FolderSelect::expandString(std::string input) {
@@ -94,10 +100,12 @@ void FolderSelect::worker() {
 
     if (res != "") {
         path = res;
-        strcpy(strPath, path.c_str());
+        strncpy(strPath, path.c_str(), sizeof(strPath) - 1);
+        strPath[sizeof(strPath) - 1] = '\0';
         pathChanged = true;
     }
 
-    pathValid = std::filesystem::is_directory(expandString(path));
+    std::error_code ec;
+    pathValid = std::filesystem::is_directory(expandString(path), ec) && !ec;
     dialogOpen = false;
 }

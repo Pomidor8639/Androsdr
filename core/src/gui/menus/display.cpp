@@ -176,6 +176,7 @@ namespace displaymenu {
         ImGui::SameLine();
         ImGui::FillWidth();
         if (ImGui::InputInt("##sdrpp_fft_hold_speed", &fftHoldSpeed)) {
+            fftHoldSpeed = std::max<int>(fftHoldSpeed, 1);
             updateFFTSpeeds();
             core::configManager.acquire();
             core::configManager.conf["fftHoldSpeed"] = fftHoldSpeed;

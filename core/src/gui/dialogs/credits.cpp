@@ -22,52 +22,70 @@ namespace credits {
     void show() {
 #ifdef __ANDROID__
         ImVec2 dispSize = ImGui::GetIO().DisplaySize;
-        ImVec2 maxSize(std::min<float>(dispSize.x * 0.90f, 420.0f * style::uiScale), std::min<float>(dispSize.y * 0.85f, 460.0f * style::uiScale));
+        ImVec2 maxSize(std::min<float>(dispSize.x * 0.88f, 440.0f * style::uiScale), std::min<float>(dispSize.y * 0.86f, 460.0f * style::uiScale));
         ImVec2 center = ImVec2(dispSize.x * 0.5f, dispSize.y * 0.5f);
         ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(maxSize, ImGuiCond_Always);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * style::uiScale, 12.0f * style::uiScale));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 12.0f * style::uiScale);
         ImGui::OpenPopup("Credits");
         if (ImGui::BeginPopupModal("Credits", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
+            ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_SliderGrab);
             ImGui::Image(icons::LOGO, imageSize);
             ImGui::SameLine();
+            ImGui::BeginGroup();
             ImGui::PushFont(style::hugeFont);
             ImGui::TextUnformatted("AndroSDR");
             ImGui::PopFont();
+            ImGui::TextColored(accent, "v" VERSION_STR);
+            ImGui::SameLine();
+            ImGui::TextDisabled("  " __DATE__);
+            ImGui::EndGroup();
             ImGui::Separator();
 
-            ImGui::TextWrapped("Based on SDR++ by Alexandre Rouma (ON5RYZ). Android touch UI & scaling adapted for AndroSDR.");
-            ImGui::TextDisabled("AndroSDR v" VERSION_STR " (" __DATE__ ")");
+            ImGui::TextWrapped("Based on SDR++ by Alexandre Rouma (ON5RYZ). Modern Android touch UI, tuning & scaling adapted for AndroSDR.");
             ImGui::Spacing();
 
-            float childH = std::max<float>(80.0f, ImGui::GetContentRegionAvail().y - (36.0f * style::uiScale));
-            if (ImGui::BeginChild("##credits_scroll", ImVec2(0, childH), false)) {
-                ImGui::TextUnformatted("Contributors");
+            float childH = std::max<float>(80.0f, ImGui::GetContentRegionAvail().y - (38.0f * style::uiScale));
+            if (ImGui::BeginChild("##credits_scroll", ImVec2(0, childH), true)) {
+                ImGui::TextColored(accent, "Contributors");
                 for (int i = 0; i < sdrpp_credits::contributorCount; i++) {
                     ImGui::BulletText("%s", sdrpp_credits::contributors[i]);
                 }
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Libraries");
+                ImGui::TextColored(accent, "Libraries");
                 for (int i = 0; i < sdrpp_credits::libraryCount; i++) {
                     ImGui::BulletText("%s", sdrpp_credits::libraries[i]);
                 }
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Hardware Donators");
+                ImGui::TextColored(accent, "Hardware Donators");
                 for (int i = 0; i < sdrpp_credits::hardwareDonatorCount; i++) {
                     ImGui::BulletText("%s", sdrpp_credits::hardwareDonators[i]);
                 }
                 ImGui::Spacing();
-                ImGui::TextUnformatted("Patrons");
+                ImGui::TextColored(accent, "Patrons");
                 for (int i = 0; i < sdrpp_credits::patronCount; i++) {
                     ImGui::BulletText("%s", sdrpp_credits::patrons[i]);
                 }
             }
             ImGui::EndChild();
 
-            if (ImGui::Button("Close", ImVec2(-1, 30.0f * style::uiScale))) {
+            ImGui::Spacing();
+            if (ImGui::Button("Close", ImVec2(-1, 32.0f * style::uiScale))) {
                 ImGui::CloseCurrentPopup();
+            }
+            if (!ImGui::IsWindowAppearing() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                ImVec2 mp = ImGui::GetMousePos();
+                ImVec2 wp = ImGui::GetWindowPos();
+                ImVec2 ws = ImGui::GetWindowSize();
+                bool inside = (mp.x >= wp.x && mp.x <= wp.x + ws.x && mp.y >= wp.y && mp.y <= wp.y + ws.y);
+                if (mp.x >= 0.0f && !inside) {
+                    ImGui::CloseCurrentPopup();
+                }
             }
             ImGui::EndPopup();
         }
+        ImGui::PopStyleVar(2);
 #else
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 20.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));

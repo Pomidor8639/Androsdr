@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <version.h>
 #ifdef __ANDROID__
 #include <android_backend.h>
 #endif
@@ -167,7 +168,9 @@ void MainWindow::init() {
         flog::warn("Color map directory {0} does not exist, not loading modules from directory", modulesDir);
     }
 
-    gui::waterfall.updatePalletteFromArray(colormaps::maps["Turbo"].map, colormaps::maps["Turbo"].entryCount);
+    if (colormaps::maps.find("Turbo") != colormaps::maps.end()) {
+        gui::waterfall.updatePalletteFromArray(colormaps::maps["Turbo"].map, colormaps::maps["Turbo"].entryCount);
+    }
 
     sourcemenu::init();
     sinkmenu::init();
@@ -275,7 +278,10 @@ void MainWindow::draw() {
 
     ImGui::WaterfallVFO* vfo = NULL;
     if (gui::waterfall.selectedVFO != "") {
-        vfo = gui::waterfall.vfos[gui::waterfall.selectedVFO];
+        auto vfoIt = gui::waterfall.vfos.find(gui::waterfall.selectedVFO);
+        if (vfoIt != gui::waterfall.vfos.end()) {
+            vfo = vfoIt->second;
+        }
     }
 
     // Handle VFO movement
@@ -356,36 +362,57 @@ void MainWindow::draw() {
     float padB = (float)safeInsetBottom;
     float availW = std::max<float>(100.0f, rootWinSize.x - padL - padR);
     float availH = std::max<float>(100.0f, rootWinSize.y - padT - padB);
-    bool compactLayout = (availW < 760.0f * style::uiScale);
+
+    ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_SliderGrab);
+    ImVec4 accentHover = ImGui::GetStyleColorVec4(ImGuiCol_SliderGrabActive);
+    ImVec4 accentTint(accent.x, accent.y, accent.z, 0.22f);
+    ImVec4 accentBorder(accent.x, accent.y, accent.z, 0.70f);
+    ImVec4 panelBg = ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg);
+    panelBg.w = 0.94f;
+
+    float outerPad = 5.0f * style::uiScale;
+    ImGui::SetCursorPos(ImVec2(padL, padT));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(outerPad, outerPad));
+    ImGui::BeginChild("AndroidSafeRoot", ImVec2(availW, availH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+
+    float innerW = ImGui::GetContentRegionAvail().x;
+    float sp = ImGui::GetStyle().ItemSpacing.x;
+    float barPadX = 8.0f * style::uiScale;
+    float barPadY = 6.0f * style::uiScale;
+
+    // Measure frequency pill width and button sizing to pick single-row vs compact layout accurately
+    ImGui::PushFont(style::bigFont);
+    float freqPillH = ImGui::CalcTextSize("0").y + (10.0f * style::uiScale);
+    ImGui::PopFont();
+    float freqPillW = gui::freqSelect.getTouchWidth();
+    int btnPad = (int)std::max<float>(3.0f, 4.0f * style::uiScale);
+    float fullBtnW = std::clamp<float>(freqPillH, 32.0f * style::uiScale, 42.0f * style::uiScale);
+    float btnDim = std::max<float>(16.0f, fullBtnW - (btnPad * 2.0f));
+    ImVec2 btnSize(btnDim, btnDim);
+
+    float minSingleRowW = (barPadX * 2.0f) + (fullBtnW * 5.0f) + freqPillW + (190.0f * style::uiScale) + (sp * 7.0f);
+    bool compactLayout = (innerW < minSingleRowW);
 
     if (!wfControlsInitialized) {
         showWfControls = !compactLayout;
         wfControlsInitialized = true;
     }
 
-    ImGui::SetCursorPos(ImVec2(padL, padT));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f * style::uiScale, 4.0f * style::uiScale));
-    ImGui::BeginChild("AndroidSafeRoot", ImVec2(availW, availH), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ImGui::PopStyleVar();
-
-    float innerW = ImGui::GetContentRegionAvail().x;
-    float contentMaxX = ImGui::GetWindowContentRegionMax().x;
-
-    float btnDim = compactLayout ? (30.0f * style::uiScale) : (28.0f * style::uiScale);
-    ImVec2 btnSize(btnDim, btnDim);
-    int btnPad = (int)std::max<float>(2.0f, 3.0f * style::uiScale);
-    float sp = ImGui::GetStyle().ItemSpacing.x;
-    float fullBtnW = btnDim + (btnPad * 2.0f);
-
-    // Helper: draw Menu / Play / Tuning / WF Controls / Logo buttons cleanly
+    // Helpers: crisp rounded touch buttons with clear active states
     auto drawMenuBtn = [&]() {
         ImGui::PushID("sdrpp_menu_btn");
-        if (ImGui::ImageButton(icons::MENU, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), textCol)) {
+        if (showMenu) {
+            ImGui::PushStyleColor(ImGuiCol_Button, accentTint);
+            ImGui::PushStyleColor(ImGuiCol_Border, accentBorder);
+        }
+        if (ImGui::ImageButton(icons::MENU, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), showMenu ? accentHover : textCol)) {
             showMenu = !showMenu;
             core::configManager.acquire();
             core::configManager.conf["showMenu"] = showMenu;
             core::configManager.release(true);
         }
+        if (showMenu) { ImGui::PopStyleColor(2); }
         ImGui::PopID();
     };
 
@@ -394,31 +421,43 @@ void MainWindow::draw() {
         if (playButtonLocked && !tmpPlayState) { style::beginDisabled(); }
         if (playing) {
             ImGui::PushID("sdrpp_stop_btn");
-            if (ImGui::ImageButton(icons::STOP, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), textCol)) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.19f, 0.24f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.25f, 0.30f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.14f, 0.19f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.45f, 0.48f, 0.85f));
+            if (ImGui::ImageButton(icons::STOP, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), ImVec4(1, 1, 1, 1))) {
                 setPlayState(false);
             }
+            ImGui::PopStyleColor(4);
             ImGui::PopID();
         }
         else {
             ImGui::PushID("sdrpp_play_btn");
-            if (ImGui::ImageButton(icons::PLAY, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), textCol)) {
+            ImGui::PushStyleColor(ImGuiCol_Button, accentTint);
+            ImGui::PushStyleColor(ImGuiCol_Border, accentBorder);
+            if (ImGui::ImageButton(icons::PLAY, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), accentHover)) {
                 setPlayState(true);
             }
+            ImGui::PopStyleColor(2);
             ImGui::PopID();
         }
         if (playButtonLocked && !tmpPlayState) { style::endDisabled(); }
     };
 
     auto drawTuningBtn = [&]() {
-        if (tuningMode == tuner::TUNER_MODE_CENTER) {
+        bool isCenter = (tuningMode == tuner::TUNER_MODE_CENTER);
+        if (isCenter) {
             ImGui::PushID("sdrpp_ena_st_btn");
-            if (ImGui::ImageButton(icons::CENTER_TUNING, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), textCol)) {
+            ImGui::PushStyleColor(ImGuiCol_Button, accentTint);
+            ImGui::PushStyleColor(ImGuiCol_Border, accentBorder);
+            if (ImGui::ImageButton(icons::CENTER_TUNING, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad, ImVec4(0, 0, 0, 0), accentHover)) {
                 tuningMode = tuner::TUNER_MODE_NORMAL;
                 gui::waterfall.VFOMoveSingleClick = false;
                 core::configManager.acquire();
                 core::configManager.conf["centerTuning"] = false;
                 core::configManager.release(true);
             }
+            ImGui::PopStyleColor(2);
             ImGui::PopID();
         }
         else {
@@ -436,20 +475,23 @@ void MainWindow::draw() {
     };
 
     auto drawWfToggleBtn = [&]() {
-        ImVec4 tint = showWfControls ? ImGui::GetStyleColorVec4(ImGuiCol_SliderGrabActive) : textCol;
-        ImGui::PushStyleColor(ImGuiCol_Text, tint);
+        if (showWfControls) {
+            ImGui::PushStyleColor(ImGuiCol_Button, accentTint);
+            ImGui::PushStyleColor(ImGuiCol_Border, accentBorder);
+            ImGui::PushStyleColor(ImGuiCol_Text, accentHover);
+        }
         if (ImGui::Button("WF", ImVec2(fullBtnW, fullBtnW))) {
             showWfControls = !showWfControls;
         }
-        ImGui::PopStyleColor();
+        if (showWfControls) {
+            ImGui::PopStyleColor(3);
+        }
     };
 
-    bool logoPressedThisFrame = false;
     auto drawLogoBtn = [&]() {
         ImGui::PushID("sdrpp_logo_btn");
         if (ImGui::ImageButton(icons::LOGO, btnSize, ImVec2(0, 0), ImVec2(1, 1), btnPad)) {
             showCredits = !showCredits;
-            logoPressedThisFrame = true;
         }
         ImGui::PopID();
     };
@@ -460,7 +502,23 @@ void MainWindow::draw() {
         setPlayState(true);
     }
 
-    // ===== Responsive AndroSDR Top Bar (zero overflow, proper touch targets) =====
+    // ===== Elevated Modern Top Bar Card =====
+    float spY = ImGui::GetStyle().ItemSpacing.y;
+    float snrH = std::clamp<float>(fullBtnW, 28.0f * style::uiScale, 38.0f * style::uiScale);
+    float topBarH = compactLayout
+        ? ((barPadY * 2.0f) + fullBtnW + spY + freqPillH + spY + std::max<float>(fullBtnW, snrH))
+        : ((barPadY * 2.0f) + std::max<float>(fullBtnW, freqPillH));
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, panelBg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(barPadX, barPadY));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f * style::uiScale);
+    ImGui::BeginChild("##androsdr_topbar", ImVec2(innerW, topBarH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    float barInnerW = ImGui::GetContentRegionAvail().x;
+    float barMaxX = ImGui::GetWindowContentRegionMax().x;
+
     if (compactLayout) {
         // Row 1: Menu | Play/Stop | Tuning | WF | Logo
         drawMenuBtn();
@@ -471,88 +529,73 @@ void MainWindow::draw() {
         ImGui::SameLine();
         drawWfToggleBtn();
         ImGui::SameLine();
-        float rightLogoX = contentMaxX - fullBtnW;
+        float rightLogoX = barMaxX - fullBtnW;
         if (ImGui::GetCursorPosX() < rightLogoX) {
             ImGui::SetCursorPosX(rightLogoX);
         }
         drawLogoBtn();
 
-        // Row 2: Frequency display (full crisp readout, centered)
-        ImGui::PushFont(style::bigFont);
-        ImVec2 dSz = ImGui::CalcTextSize("0");
-        ImVec2 cSz = ImGui::CalcTextSize(".");
-        float freqBoxW = (12.0f * dSz.x) + (3.0f * cSz.x) + (12.0f * style::uiScale);
-        ImGui::PopFont();
-        float freqX = std::max<float>(ImGui::GetWindowContentRegionMin().x, (availW - freqBoxW) * 0.5f);
+        // Row 2: Modern frequency pill centered
+        float freqX = std::max<float>(ImGui::GetWindowContentRegionMin().x, ImGui::GetWindowContentRegionMin().x + (barInnerW - freqPillW) * 0.5f);
         ImGui::SetCursorPosX(freqX);
         gui::freqSelect.draw();
 
-        // Row 3: Volume slider (left half) | SNR Meter (right half)
-        float halfW = (innerW - sp) * 0.5f;
+        // Row 3: Volume slider (left half) | Modern SNR meter (right half)
+        float halfW = (barInnerW - sp) * 0.5f;
         float row3Y = ImGui::GetCursorPosY();
         float row3StartX = ImGui::GetCursorPosX();
         sigpath::sinkManager.showVolumeSlider(gui::waterfall.selectedVFO, "##_sdrpp_main_volume_", halfW, btnSize.x, btnPad, true);
-        ImGui::SetCursorPos(ImVec2(row3StartX + halfW + sp, row3Y + (3.0f * style::uiScale)));
-        ImGui::SetNextItemWidth(halfW);
-        ImGui::SNRMeter((vfo != NULL) ? gui::waterfall.selectedVFOSNR : 0);
+        ImGui::SetCursorPos(ImVec2(row3StartX + halfW + sp, row3Y));
+        ImGui::SNRMeter((vfo != NULL) ? gui::waterfall.selectedVFOSNR : 0, ImVec2(halfW, snrH));
     }
     else {
-        // Single sleek AndroSDR row for landscape phones & tablets
+        // Single sleek AndroSDR landscape toolbar
+        float rowH = std::max<float>(fullBtnW, freqPillH);
         float topY = ImGui::GetCursorPosY();
+        float btnOffsetY = topY + ((rowH - fullBtnW) * 0.5f);
+        float freqOffsetY = topY + ((rowH - freqPillH) * 0.5f);
+        float snrOffsetY = topY + ((rowH - snrH) * 0.5f);
+
+        ImGui::SetCursorPosY(btnOffsetY);
         drawMenuBtn();
         ImGui::SameLine();
+        ImGui::SetCursorPosY(btnOffsetY);
         drawPlayBtn();
         ImGui::SameLine();
 
-        // Compute space remaining after fixed buttons & frequency box
-        ImGui::PushFont(style::bigFont);
-        ImVec2 dSz = ImGui::CalcTextSize("0");
-        ImVec2 cSz = ImGui::CalcTextSize(".");
-        float freqBoxW = (12.0f * dSz.x) + (3.0f * cSz.x) + (12.0f * style::uiScale);
-        ImGui::PopFont();
-
         float rightFixedW = (fullBtnW * 3.0f) + (sp * 2.0f);
         float leftUsed = ImGui::GetCursorPosX();
-        float flexW = std::max<float>(100.0f * style::uiScale, contentMaxX - leftUsed - freqBoxW - rightFixedW - (sp * 3.0f));
-        float volW = std::clamp<float>(flexW * 0.50f, 100.0f * style::uiScale, 200.0f * style::uiScale);
-        float snrW = std::clamp<float>(flexW - volW, 85.0f * style::uiScale, 210.0f * style::uiScale);
+        float flexW = std::max<float>(120.0f * style::uiScale, barMaxX - leftUsed - freqPillW - rightFixedW - (sp * 3.0f));
+        float volW = std::clamp<float>(flexW * 0.50f, 96.0f * style::uiScale, 200.0f * style::uiScale);
+        float snrW = std::clamp<float>(flexW - volW, 96.0f * style::uiScale, 230.0f * style::uiScale);
 
+        ImGui::SetCursorPosY(btnOffsetY);
         sigpath::sinkManager.showVolumeSlider(gui::waterfall.selectedVFO, "##_sdrpp_main_volume_", volW, btnSize.x, btnPad, true);
+
         ImGui::SameLine();
-        ImGui::SetCursorPosY(topY);
+        ImGui::SetCursorPosY(freqOffsetY);
         gui::freqSelect.draw();
+
         ImGui::SameLine();
-        ImGui::SetCursorPosY(topY + (3.0f * style::uiScale));
-        ImGui::SetNextItemWidth(snrW);
-        ImGui::SNRMeter((vfo != NULL) ? gui::waterfall.selectedVFOSNR : 0);
+        ImGui::SetCursorPosY(snrOffsetY);
+        ImGui::SNRMeter((vfo != NULL) ? gui::waterfall.selectedVFOSNR : 0, ImVec2(snrW, snrH));
+
         ImGui::SameLine();
-        float rightX = contentMaxX - rightFixedW;
+        float rightX = barMaxX - rightFixedW;
         if (ImGui::GetCursorPosX() < rightX) {
             ImGui::SetCursorPosX(rightX);
         }
-        ImGui::SetCursorPosY(topY);
+        ImGui::SetCursorPosY(btnOffsetY);
         drawTuningBtn();
         ImGui::SameLine();
-        ImGui::SetCursorPosY(topY);
+        ImGui::SetCursorPosY(btnOffsetY);
         drawWfToggleBtn();
         ImGui::SameLine();
-        ImGui::SetCursorPosY(topY);
+        ImGui::SetCursorPosY(btnOffsetY);
         drawLogoBtn();
     }
 
-    ImGui::Spacing();
-
-    // Dismiss credits modal on tap outside (Android uses Close button or outside tap)
-    if (showCredits && !logoPressedThisFrame && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        ImVec2 dispSize = ImGui::GetIO().DisplaySize;
-        ImVec2 maxSize(std::min<float>(dispSize.x * 0.90f, 420.0f * style::uiScale), std::min<float>(dispSize.y * 0.85f, 460.0f * style::uiScale));
-        ImVec2 mp = ImGui::GetMousePos();
-        bool inModal = (mp.x >= (dispSize.x - maxSize.x) * 0.5f && mp.x <= (dispSize.x + maxSize.x) * 0.5f &&
-                        mp.y >= (dispSize.y - maxSize.y) * 0.5f && mp.y <= (dispSize.y + maxSize.y) * 0.5f);
-        if (mp.x >= 0.0f && !inModal) {
-            showCredits = false;
-        }
-    }
+    ImGui::EndChild(); // ##androsdr_topbar
 
     // Lock waterfall when any modal/drawer is open
     lockWaterfallControls = showCredits || showMenu || gui::freqSelect.keypadOpen;
@@ -560,9 +603,9 @@ void MainWindow::draw() {
     // Process menu keybinds
     displaymenu::checkKeybinds();
 
-    // ===== Full-width Waterfall + optional right Zoom/Max/Min control rail =====
+    // ===== Full-width Waterfall + optional rounded right control rail =====
     float bodyH = std::max<float>(100.0f, ImGui::GetContentRegionAvail().y);
-    float controlsW = showWfControls ? (62.0f * style::uiScale) : 0.0f;
+    float controlsW = showWfControls ? (68.0f * style::uiScale) : 0.0f;
     float wfW = std::max<float>(100.0f, innerW - controlsW - (showWfControls ? sp : 0.0f));
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
@@ -573,11 +616,20 @@ void MainWindow::draw() {
 
     if (showWfControls) {
         ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, panelBg);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10.0f * style::uiScale);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f * style::uiScale, 6.0f * style::uiScale));
         ImGui::BeginChild("WaterfallControls", ImVec2(controlsW, bodyH), true, ImGuiWindowFlags_NoScrollbar);
-        float cAvailW = ImGui::GetContentRegionAvail().x;
-        float btnH = 30.0f * style::uiScale;
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
 
-        // Quick Auto & Reset buttons
+        float cAvailW = ImGui::GetContentRegionAvail().x;
+        float btnH = std::clamp<float>(28.0f * style::uiScale, 24.0f, 36.0f * style::uiScale);
+
+        // Quick Auto & Full pill buttons
+        ImGui::PushStyleColor(ImGuiCol_Button, accentTint);
+        ImGui::PushStyleColor(ImGuiCol_Border, accentBorder);
+        ImGui::PushStyleColor(ImGuiCol_Text, accentHover);
         if (ImGui::Button("Auto", ImVec2(cAvailW, btnH))) {
             gui::waterfall.autoRange();
             fftMin = gui::waterfall.getFFTMin();
@@ -587,34 +639,40 @@ void MainWindow::draw() {
             core::configManager.conf["max"] = fftMax;
             core::configManager.release(true);
         }
+        ImGui::PopStyleColor(3);
         if (ImGui::Button("Full", ImVec2(cAvailW, btnH))) {
             bw = 1.0f;
             gui::waterfall.setViewBandwidth(gui::waterfall.getBandwidth());
             gui::waterfall.setViewOffset(0.0);
         }
 
-        // Compute dynamic slider height so all 3 fit cleanly inside the rail with zero clipping
+        // Compute dynamic slider height accounting for all 3 label pairs + vertical gaps
         float itemSpY = ImGui::GetStyle().ItemSpacing.y;
-        float remainingH = std::max<float>(100.0f, ImGui::GetContentRegionAvail().y - (4.0f * style::uiScale));
-        float labelH = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
-        float perSliderH = std::clamp<float>(((remainingH - (itemSpY * 4.0f)) / 3.0f) - labelH, 24.0f * style::uiScale, 150.0f * style::uiScale);
-        float sliderW = std::clamp<float>(cAvailW - (6.0f * style::uiScale), 26.0f * style::uiScale, 38.0f * style::uiScale);
+        float remainingH = std::max<float>(80.0f, ImGui::GetContentRegionAvail().y);
+        float labelBlockH = (ImGui::GetTextLineHeight() * 2.0f) + (itemSpY * 3.0f);
+        float perSliderH = std::clamp<float>(((remainingH + itemSpY) / 3.0f) - labelBlockH, 16.0f * style::uiScale, 150.0f * style::uiScale);
+        float sliderW = std::clamp<float>(cAvailW - (8.0f * style::uiScale), 26.0f * style::uiScale, 36.0f * style::uiScale);
         float sliderX = ImGui::GetCursorPosX() + ((cAvailW - sliderW) * 0.5f);
 
-        auto drawCenteredText = [&](const char* txt) {
+        auto drawCenteredText = [&](const char* txt, bool muted) {
             ImVec2 tSz = ImGui::CalcTextSize(txt);
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max<float>(0.0f, (cAvailW - tSz.x) * 0.5f));
-            ImGui::TextUnformatted(txt);
+            if (muted) {
+                ImGui::TextDisabled("%s", txt);
+            }
+            else {
+                ImGui::TextColored(accentHover, "%s", txt);
+            }
         };
 
         // Zoom
-        drawCenteredText("Zoom");
+        drawCenteredText("ZOOM", true);
         char valBuf[32];
         double curViewBw = gui::waterfall.getViewBandwidth();
         if (curViewBw >= 1e6) { snprintf(valBuf, sizeof(valBuf), "%.1fM", curViewBw / 1e6); }
         else if (curViewBw >= 1e3) { snprintf(valBuf, sizeof(valBuf), "%.0fk", curViewBw / 1e3); }
         else { snprintf(valBuf, sizeof(valBuf), "%.0f", curViewBw); }
-        drawCenteredText(valBuf);
+        drawCenteredText(valBuf, false);
         ImGui::SetCursorPosX(sliderX);
         if (ImGui::VSliderFloat("##_7_", ImVec2(sliderW, perSliderH), &bw, 1.0f, 0.0f, "")) {
             double factor = (double)bw * (double)bw;
@@ -628,9 +686,9 @@ void MainWindow::draw() {
         }
 
         // Max
-        drawCenteredText("Max");
+        drawCenteredText("MAX", true);
         snprintf(valBuf, sizeof(valBuf), "%.0f", fftMax);
-        drawCenteredText(valBuf);
+        drawCenteredText(valBuf, false);
         ImGui::SetCursorPosX(sliderX);
         if (ImGui::VSliderFloat("##_8_", ImVec2(sliderW, perSliderH), &fftMax, 0.0f, -160.0f, "")) {
             fftMax = std::max<float>(fftMax, fftMin + 10.0f);
@@ -640,9 +698,9 @@ void MainWindow::draw() {
         }
 
         // Min
-        drawCenteredText("Min");
+        drawCenteredText("MIN", true);
         snprintf(valBuf, sizeof(valBuf), "%.0f", fftMin);
-        drawCenteredText(valBuf);
+        drawCenteredText(valBuf, false);
         ImGui::SetCursorPosX(sliderX);
         if (ImGui::VSliderFloat("##_9_", ImVec2(sliderW, perSliderH), &fftMin, 0.0f, -160.0f, "")) {
             fftMin = std::min<float>(fftMax - 10.0f, fftMin);
@@ -663,16 +721,16 @@ void MainWindow::draw() {
 
     ImGui::End(); // Main
 
-    // ===== Slide-over Left Menu Drawer (does not crush the waterfall!) =====
+    // ===== Modern Slide-over Left Menu Drawer =====
     if (showMenu) {
         float drawerW = compactLayout
-            ? std::clamp<float>(availW * 0.84f, 220.0f * style::uiScale, 360.0f * style::uiScale)
-            : std::clamp<float>(availW * 0.42f, 260.0f * style::uiScale, 420.0f * style::uiScale);
+            ? std::clamp<float>(availW * 0.84f, 240.0f * style::uiScale, 360.0f * style::uiScale)
+            : std::clamp<float>(availW * 0.36f, 270.0f * style::uiScale, 420.0f * style::uiScale);
 
         // Backdrop scrim window drawn behind the drawer; tapping it closes the drawer
         ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
         ImGui::SetNextWindowSize(rootWinSize, ImGuiCond_Always);
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.48f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.02f, 0.04f, 0.07f, 0.58f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGuiWindowFlags scrimFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
@@ -688,17 +746,26 @@ void MainWindow::draw() {
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
 
-        ImGui::SetNextWindowPos(ImVec2(padL, padT), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(drawerW, availH), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.98f);
+        float drawerPad = 4.0f * style::uiScale;
+        ImGui::SetNextWindowPos(ImVec2(padL + drawerPad, padT + drawerPad), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(drawerW - drawerPad, availH - (drawerPad * 2.0f)), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.97f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f * style::uiScale);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * style::uiScale, 10.0f * style::uiScale));
         ImGuiWindowFlags drawerFlags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings;
         if (ImGui::Begin("##sdrpp_mobile_drawer", NULL, drawerFlags)) {
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("AndroSDR Menu");
+            ImGui::TextUnformatted("Andro");
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::TextColored(accentHover, "SDR");
             ImGui::SameLine();
-            float closeW = 32.0f * style::uiScale;
-            ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - closeW);
-            if (ImGui::Button("X##drawer_close", ImVec2(closeW, 28.0f * style::uiScale))) {
+            ImGui::TextDisabled("v" VERSION_STR);
+
+            float closeDim = ImGui::GetFrameHeight();
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - closeDim);
+            if (ImGui::Button("X##drawer_close", ImVec2(closeDim, closeDim))) {
                 showMenu = false;
                 core::configManager.acquire();
                 core::configManager.conf["showMenu"] = false;
@@ -730,6 +797,7 @@ void MainWindow::draw() {
             }
         }
         ImGui::End();
+        ImGui::PopStyleVar(3);
     }
 
     if (showCredits) {

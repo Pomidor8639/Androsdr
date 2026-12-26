@@ -1,5 +1,8 @@
 #include "hrfreq.h"
 #include <utils/flog.h>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
 
 namespace hrfreq {
 
@@ -26,7 +29,9 @@ namespace hrfreq {
 
         // Convert to string (TODO: Not sure if limiting the decimals rounds)
         char numBuf[128];
-        int numLen = sprintf(numBuf, "%0.*lf", maxDecimals, freq);
+        int numLen = snprintf(numBuf, sizeof(numBuf), "%0.*lf", maxDecimals, freq);
+        if (numLen < 0) { numLen = 0; numBuf[0] = '\0'; }
+        else if (numLen >= (int)sizeof(numBuf)) { numLen = (int)sizeof(numBuf) - 1; }
 
         // If there is a decimal point, remove the useless zeros
         if (maxDecimals) {
@@ -39,20 +44,20 @@ namespace hrfreq {
         }
 
         // Concat the suffix
-        char finalBuf[128];
-        sprintf(finalBuf, "%s%s", numBuf, suffix);
+        char finalBuf[144];
+        snprintf(finalBuf, sizeof(finalBuf), "%s%s", numBuf, suffix);
 
         // Return the final string
         return finalBuf;
     }
 
     bool isNumeric(char c) {
-        return std::isdigit(c) || c == '+' || c == '-' || c == '.' || c == ',';
+        return std::isdigit((unsigned char)c) || c == '+' || c == '-' || c == '.' || c == ',';
     }
 
     bool fromString(const std::string& str, double& freq) {
         // Skip non-numeric characters
-        int i = 0;
+        size_t i = 0;
         char c;
         for (; i < str.size(); i++) {
             if (isNumeric(str[i])) { break; }
@@ -65,7 +70,7 @@ namespace hrfreq {
             c = str[i];
 
             // If it's a letter, stop
-            if (std::isalpha(c)) { break; }
+            if (std::isalpha((unsigned char)c)) { break; }
 
             // If isn't numeric, skip it
             if (!isNumeric(c)) { continue; }
@@ -86,6 +91,10 @@ namespace hrfreq {
             flog::error("Failed to parse numeric part: '{}'", numeric);
             return false;
         }
+        if (!std::isfinite(num)) {
+            flog::error("Parsed non-finite frequency: '{}'", numeric);
+            return false;
+        }
 
         // If no more text is available, assume the numeric part gives a frequency in Hz
         if (i == str.size()) {
@@ -95,7 +104,7 @@ namespace hrfreq {
         }
 
         // Scale the numeric value depending on the first scale character
-        char scale = std::toupper(str[i]);
+        char scale = std::toupper((unsigned char)str[i]);
         switch (scale) {
         case 'G':
             num *= 1e9;
@@ -111,6 +120,11 @@ namespace hrfreq {
         default:
             flog::warn("Unknown frequency scale: '{}'", scale);
             break;
+        }
+
+        if (!std::isfinite(num)) {
+            flog::error("Scaled frequency is non-finite: '{}'", str);
+            return false;
         }
 
         // Return the frequency

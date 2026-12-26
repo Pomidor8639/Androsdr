@@ -27,18 +27,24 @@ namespace style {
         }
 
         // Create base font range
+        baseRanges.clear();
         ImFontGlyphRangesBuilder baseBuilder;
         baseBuilder.AddRanges(fonts->GetGlyphRangesDefault());
         baseBuilder.AddRanges(fonts->GetGlyphRangesCyrillic());
         baseBuilder.BuildRanges(&baseRanges);
 
-        // Create big font range
+        // Create big font range (digits, punctuation, and unit/step symbols)
+        bigRanges.clear();
         ImFontGlyphRangesBuilder bigBuilder;
-        const ImWchar bigRange[] = { '.', '9', 0 };
+        const ImWchar bigRange[] = {
+            ' ', ' ', '+', '+', '-', '/', '0', '9', ':', ':',
+            'G', 'H', 'K', 'K', 'M', 'M', 'k', 'k', 'z', 'z', 0
+        };
         bigBuilder.AddRanges(bigRange);
         bigBuilder.BuildRanges(&bigRanges);
 
         // Create huge font range
+        hugeRanges.clear();
         ImFontGlyphRangesBuilder hugeBuilder;
         const ImWchar hugeRange[] = { 'A', 'A', 'D', 'D', 'R', 'R', 'S', 'S', 'd', 'd', 'n', 'n', 'o', 'o', 'r', 'r', '+', '+', ' ', ' ', 0 };
         hugeBuilder.AddRanges(hugeRange);
@@ -47,8 +53,8 @@ namespace style {
         // Add bigger fonts for frequency select and title
 #ifdef __ANDROID__
         baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 14.0f * uiScale, NULL, baseRanges.Data);
-        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 25.0f * uiScale, NULL, bigRanges.Data);
-        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 56.0f * uiScale, NULL, hugeRanges.Data);
+        bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 24.0f * uiScale, NULL, bigRanges.Data);
+        hugeFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 52.0f * uiScale, NULL, hugeRanges.Data);
 #else
         baseFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 16.0f * uiScale, NULL, baseRanges.Data);
         bigFont = fonts->AddFontFromFileTTF(((std::string)(resDir + "/fonts/Roboto-Medium.ttf")).c_str(), 45.0f * uiScale, NULL, bigRanges.Data);
@@ -61,18 +67,27 @@ namespace style {
     void applyTouchStyle() {
 #ifdef __ANDROID__
         ImGuiStyle& st = ImGui::GetStyle();
-        st.WindowPadding = ImVec2(6.0f * uiScale, 6.0f * uiScale);
-        st.FramePadding = ImVec2(6.0f * uiScale, 4.5f * uiScale);
-        st.ItemSpacing = ImVec2(6.0f * uiScale, 5.0f * uiScale);
+        st.WindowPadding = ImVec2(8.0f * uiScale, 8.0f * uiScale);
+        st.FramePadding = ImVec2(8.0f * uiScale, 5.5f * uiScale);
+        st.ItemSpacing = ImVec2(6.0f * uiScale, 6.0f * uiScale);
         st.ItemInnerSpacing = ImVec2(5.0f * uiScale, 4.0f * uiScale);
         st.TouchExtraPadding = ImVec2(2.0f * uiScale, 2.0f * uiScale);
+        st.IndentSpacing = 16.0f * uiScale;
         st.GrabMinSize = 14.0f * uiScale;
-        st.ScrollbarSize = 10.0f * uiScale;
-        st.FrameRounding = 3.5f * uiScale;
-        st.GrabRounding = 3.5f * uiScale;
-        st.PopupRounding = 5.0f * uiScale;
-        st.ScrollbarRounding = 5.0f * uiScale;
+        st.ScrollbarSize = 9.0f * uiScale;
+
         st.WindowRounding = 0.0f;
+        st.ChildRounding = 8.0f * uiScale;
+        st.FrameRounding = 7.0f * uiScale;
+        st.GrabRounding = 7.0f * uiScale;
+        st.PopupRounding = 10.0f * uiScale;
+        st.ScrollbarRounding = 6.0f * uiScale;
+        st.TabRounding = 6.0f * uiScale;
+
+        st.WindowBorderSize = 0.0f;
+        st.ChildBorderSize = 1.0f;
+        st.FrameBorderSize = 1.0f;
+        st.PopupBorderSize = 1.0f;
 #endif
     }
 

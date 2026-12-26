@@ -15,6 +15,7 @@ import android.hardware.usb.*;
 import android.Manifest;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.KeyEvent;
@@ -26,7 +27,9 @@ import androidx.core.app.ActivityCompat;
 
 import androidx.core.content.PermissionChecker;
 
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.io.*;
 
 private const val ACTION_USB_PERMISSION = "org.sdrpp.sdrpp.USB_PERMISSION";
@@ -35,19 +38,21 @@ private val usbReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (ACTION_USB_PERMISSION == intent.action) {
             synchronized(this) {
-                var _this = context as MainActivity;
-                _this.SDR_device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
-                if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
-                    _this.SDR_conn = _this.usbManager!!.openDevice(_this.SDR_device);
-                    
-                    // Save SDR info
-                    _this.SDR_VID = _this.SDR_device!!.getVendorId();
-                    _this.SDR_PID = _this.SDR_device!!.getProductId()
-                    _this.SDR_FD = _this.SDR_conn!!.getFileDescriptor();
+                val _this = context as? MainActivity ?: return;
+                val device: UsbDevice? = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                if (device != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                    val conn = _this.usbManager?.openDevice(device);
+                    if (conn != null) {
+                        _this.SDR_device = device;
+                        _this.SDR_conn = conn;
+                        _this.SDR_VID = device.getVendorId();
+                        _this.SDR_PID = device.getProductId();
+                        _this.SDR_FD = conn.getFileDescriptor();
+                    }
+                    else {
+                        Log.e("AndroSDR", "Failed to open USB device: " + device.deviceName);
+                    }
                 }
-                
-                // Whatever the hell this does
-                context.unregisterReceiver(this);
 
                 // Hide again the system bars
                 _this.hideSystemBars();
@@ -58,6 +63,7 @@ private val usbReceiver = object : BroadcastReceiver() {
 
 class MainActivity : NativeActivity() {
     private val TAG : String = "AndroSDR";
+    private var usbReceiverRegistered : Boolean = false;
     public var usbManager : UsbManager? = null;
     public var SDR_device : UsbDevice? = null;
     public var SDR_conn : UsbDeviceConnection? = null;
@@ -65,9 +71,12 @@ class MainActivity : NativeActivity() {
     public var SDR_PID : Int = -1;
     public var SDR_FD : Int = -1;
 
-    fun checkAndAsk(permission: String) {
-        if (PermissionChecker.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(permission), 1);
+    fun checkAndAsk(permissions: Array<String>) {
+        val missing = permissions.filter {
+            PermissionChecker.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        };
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 1);
         }
     }
 
@@ -104,28 +113,56 @@ class MainActivity : NativeActivity() {
             }
         };
 
-        // Ask for required permissions, without these the app cannot run.
-        checkAndAsk(Manifest.permission.WRITE_EXTERNAL_STORAGE);
-        checkAndAsk(Manifest.permission.READ_EXTERNAL_STORAGE);
+        // Ask for required dangerous storage permissions in a single prompt
+        checkAndAsk(arrayOf(
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ));
 
         // TODO: Have the main code wait until these two permissions are available
 
-        // Register events
+        // Register USB permission receiver
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager;
-        val permissionIntent = PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_PERMISSION), 0)
-        val filter = IntentFilter(ACTION_USB_PERMISSION)
-        registerReceiver(usbReceiver, filter)
+        val filter = IntentFilter(ACTION_USB_PERMISSION);
+        registerReceiver(usbReceiver, filter);
+        usbReceiverRegistered = true;
 
-        // Get permission for all USB devices
-        val devList = usbManager!!.getDeviceList();
-        for ((name, dev) in devList) {
-            usbManager!!.requestPermission(dev, permissionIntent);
+        // Get permission for all connected USB devices
+        val devList = usbManager?.getDeviceList();
+        if (devList != null) {
+            var reqCode = 0;
+            for ((_, dev) in devList) {
+                val permissionIntent = PendingIntent.getBroadcast(
+                    this,
+                    reqCode++,
+                    Intent(ACTION_USB_PERMISSION),
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                );
+                usbManager?.requestPermission(dev, permissionIntent);
+            }
         }
 
-        // Ask for internet permission
-        checkAndAsk(Manifest.permission.INTERNET);
-
         super.onCreate(savedInstanceState)
+    }
+
+    public override fun onDestroy() {
+        if (usbReceiverRegistered) {
+            try {
+                unregisterReceiver(usbReceiver);
+            }
+            catch (e: IllegalArgumentException) {
+                Log.w(TAG, "USB receiver was already unregistered");
+            }
+            usbReceiverRegistered = false;
+        }
+        try {
+            SDR_conn?.close();
+        }
+        catch (e: Exception) {
+            Log.w(TAG, "Error closing USB connection: " + e.message);
+        }
+        SDR_conn = null;
+        super.onDestroy();
     }
 
     public override fun onResume() {
@@ -144,7 +181,8 @@ class MainActivity : NativeActivity() {
     fun showSoftInput() {
         runOnUiThread {
             val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager;
-            inputMethodManager.showSoftInput(window.decorView, InputMethodManager.SHOW_IMPLICIT);
+            val target = currentFocus ?: window.decorView;
+            inputMethodManager.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
         }
     }
 
@@ -165,37 +203,84 @@ class MainActivity : NativeActivity() {
     }
 
     fun getSafeInsetLeft(): Int {
-        val cutout = window.decorView.rootWindowInsets?.displayCutout;
-        return cutout?.safeInsetLeft ?: 0;
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.decorView.rootWindowInsets?.displayCutout?.safeInsetLeft ?: 0
+            } else 0
+        } catch (e: Exception) {
+            0
+        }
     }
 
     fun getSafeInsetTop(): Int {
-        val cutout = window.decorView.rootWindowInsets?.displayCutout;
-        return cutout?.safeInsetTop ?: 0;
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.decorView.rootWindowInsets?.displayCutout?.safeInsetTop ?: 0
+            } else 0
+        } catch (e: Exception) {
+            0
+        }
     }
 
     fun getSafeInsetRight(): Int {
-        val cutout = window.decorView.rootWindowInsets?.displayCutout;
-        return cutout?.safeInsetRight ?: 0;
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.decorView.rootWindowInsets?.displayCutout?.safeInsetRight ?: 0
+            } else 0
+        } catch (e: Exception) {
+            0
+        }
     }
 
     fun getSafeInsetBottom(): Int {
-        val cutout = window.decorView.rootWindowInsets?.displayCutout;
-        return cutout?.safeInsetBottom ?: 0;
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.decorView.rootWindowInsets?.displayCutout?.safeInsetBottom ?: 0
+            } else 0
+        } catch (e: Exception) {
+            0
+        }
+    }
+
+    private fun readClipboardOnUiThread(): String {
+        return try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
+            val clip = clipboard.primaryClip ?: return "";
+            if (clip.itemCount <= 0) return "";
+            clip.getItemAt(0).coerceToText(this)?.toString() ?: ""
+        } catch (e: Exception) {
+            Log.w(TAG, "Clipboard read failed: " + e.message);
+            ""
+        }
     }
 
     fun getClipboardText(): String {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
-        val clip = clipboard.primaryClip ?: return "";
-        if (clip.itemCount <= 0) return "";
-        return clip.getItemAt(0).coerceToText(this)?.toString() ?: "";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return readClipboardOnUiThread();
+        }
+        var result = "";
+        val latch = CountDownLatch(1);
+        runOnUiThread {
+            result = readClipboardOnUiThread();
+            latch.countDown();
+        }
+        try {
+            latch.await(250, TimeUnit.MILLISECONDS);
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt();
+        }
+        return result;
     }
 
     fun setClipboardText(text: String) {
         runOnUiThread {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
-            val clip = ClipData.newPlainText("AndroSDR", text);
-            clipboard.setPrimaryClip(clip);
+            try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager;
+                val clip = ClipData.newPlainText("AndroSDR", text);
+                clipboard.setPrimaryClip(clip);
+            } catch (e: Exception) {
+                Log.w(TAG, "Clipboard write failed: " + e.message);
+            }
         }
     }
 
@@ -206,7 +291,10 @@ class MainActivity : NativeActivity() {
     // KeyEvent and not consumed by any View before it reaches here
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            unicodeCharacterQueue.offer(event.getUnicodeChar(event.metaState))
+            val ch = event.getUnicodeChar(event.metaState)
+            if (ch != 0) {
+                unicodeCharacterQueue.offer(ch)
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -228,7 +316,7 @@ class MainActivity : NativeActivity() {
     }
 
     public fun extractDir(aman: AssetManager, local: String, rsrc: String): Int {
-        val flist = aman.list(rsrc);
+        val flist = aman.list(rsrc) ?: return 0;
         var ecount = 0;
         for (fp in flist) {
             val lpath = local + "/" + fp;
@@ -238,21 +326,17 @@ class MainActivity : NativeActivity() {
 
             // Create local path if non-existent
             createIfDoesntExist(local);
-            
+
             // Create if directory
             val ext = extractDir(aman, lpath, rpath);
 
             // Extract if file
             if (ext == 0) {
-                // This is a file, extract it
-                val _os = FileOutputStream(lpath);
-                val _is = aman.open(rpath);
-                val ilen = _is.available();
-                var fbuf = ByteArray(ilen);
-                _is.read(fbuf, 0, ilen);
-                _os.write(fbuf);
-                _os.close();
-                _is.close();
+                aman.open(rpath).use { input ->
+                    FileOutputStream(lpath).use { output ->
+                        input.copyTo(output);
+                    }
+                }
             }
 
             ecount++;

@@ -257,10 +257,11 @@ int sdrpp_main(int argc, char* argv[]) {
 
 
     // Themes
-    defConfig["theme"] = "Dark";
 #ifdef __ANDROID__
+    defConfig["theme"] = "Modern Dark";
     defConfig["uiScale"] = 0.0f; // 0.0f = Auto from Android DisplayMetrics.density
 #else
+    defConfig["theme"] = "Dark";
     defConfig["uiScale"] = 1.0f;
 #endif
 
@@ -397,7 +398,7 @@ int sdrpp_main(int argc, char* argv[]) {
         style::uiScale = std::clamp<float>(autoScale, 1.0f, 3.0f);
     }
     else {
-        style::uiScale = std::clamp<float>(cfgScale, 1.0f, 3.0f);
+        style::uiScale = std::clamp<float>(cfgScale, 1.0f, 4.0f);
     }
     flog::info("Android UI scale: {0} (config: {1})", style::uiScale, cfgScale);
 #else

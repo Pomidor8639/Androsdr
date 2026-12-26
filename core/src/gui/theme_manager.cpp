@@ -85,7 +85,7 @@ bool ThemeManager::loadTheme(std::string path) {
 
         // Exception for non-imgu colors
         if (param == "WaterfallBackground" || param == "ClearColor" || param == "FFTHoldColor") {
-            if (val[0] != '#' || !std::all_of(val.begin() + 1, val.end(), ::isxdigit) || val.length() != 9) {
+            if (val.length() != 9 || val[0] != '#' || !std::all_of(val.begin() + 1, val.end(), ::isxdigit)) {
                 flog::error("Theme {0} contains invalid {1} field. Expected hex RGBA color", path, param);
                 return false;
             }
@@ -96,7 +96,7 @@ bool ThemeManager::loadTheme(std::string path) {
 
         // If param is a color, check that it's a valid RGBA hex value
         if (IMGUI_COL_IDS.find(param) != IMGUI_COL_IDS.end()) {
-            if (val[0] != '#' || !std::all_of(val.begin() + 1, val.end(), ::isxdigit) || val.length() != 9) {
+            if (val.length() != 9 || val[0] != '#' || !std::all_of(val.begin() + 1, val.end(), ::isxdigit)) {
                 flog::error("Theme {0} contains invalid {1} field. Expected hex RGBA color", path, param);
                 return false;
             }
@@ -141,27 +141,31 @@ bool ThemeManager::applyTheme(std::string name) {
         if (param == "name" || param == "author") { continue; }
 
         if (param == "WaterfallBackground") {
-            decodeRGBA(val, ret);
-            waterfallBg = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            if (decodeRGBA(val, ret)) {
+                waterfallBg = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            }
             continue;
         }
 
         if (param == "ClearColor") {
-            decodeRGBA(val, ret);
-            clearColor = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            if (decodeRGBA(val, ret)) {
+                clearColor = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            }
             continue;
         }
 
         if (param == "FFTHoldColor") {
-            decodeRGBA(val, ret);
-            fftHoldColor = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            if (decodeRGBA(val, ret)) {
+                fftHoldColor = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            }
             continue;
         }
 
         // If param is a color, check that it's a valid RGBA hex value
         if (IMGUI_COL_IDS.find(param) != IMGUI_COL_IDS.end()) {
-            decodeRGBA(val, ret);
-            colors[IMGUI_COL_IDS[param]] = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            if (decodeRGBA(val, ret)) {
+                colors[IMGUI_COL_IDS[param]] = ImVec4((float)ret[0] / 255.0f, (float)ret[1] / 255.0f, (float)ret[2] / 255.0f, (float)ret[3] / 255.0f);
+            }
             continue;
         }
     }
@@ -170,7 +174,7 @@ bool ThemeManager::applyTheme(std::string name) {
 }
 
 bool ThemeManager::decodeRGBA(std::string str, uint8_t out[4]) {
-    if (str[0] != '#' || !std::all_of(str.begin() + 1, str.end(), ::isxdigit) || str.length() != 9) {
+    if (str.length() != 9 || str[0] != '#' || !std::all_of(str.begin() + 1, str.end(), ::isxdigit)) {
         return false;
     }
     out[0] = std::stoi(str.substr(1, 2), NULL, 16);

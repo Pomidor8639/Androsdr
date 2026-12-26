@@ -2,6 +2,7 @@
 #include <imgui/imgui.h>
 #include <imgui/imgui_internal.h>
 #include <gui/style.h>
+#include <algorithm>
 
 Menu::Menu() {
 }
@@ -90,8 +91,10 @@ bool Menu::draw(bool updateStates) {
         ImVec2 posMin = ImGui::GetCursorScreenPos();
         ImVec2 posMax = ImVec2(posMin.x + menuWidth, posMin.y + ImGui::GetFrameHeight());
 
-        headerTops[displayedCount - 1] = posMin.y;
-        optionIDs[displayedCount - 1] = rawId - 1;
+        if (displayedCount <= MAX_MENU_COUNT) {
+            headerTops[displayedCount - 1] = posMin.y;
+            optionIDs[displayedCount - 1] = rawId - 1;
+        }
 
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMouseHoveringRect(posMin, posMax)) {
             menuClicked = true;
@@ -161,16 +164,16 @@ bool Menu::draw(bool updateStates) {
 
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && menuClicked) {
 
-        if (!draggedMenuName.empty()) {
+        if (!draggedMenuName.empty() && draggedId >= 0 && draggedId < (int)order.size()) {
             // Move menu
             order.erase(order.begin() + draggedId);
 
-            if (insertBefore == displayedCount) {
+            if (insertBefore == displayedCount || insertBeforeName == "") {
                 order.push_back(draggedOpt);
             }
-            else if (insertBeforeName != "") {
-                int beforeId = 0;
-                for (int i = 0; i < order.size(); i++) {
+            else {
+                int beforeId = (int)order.size();
+                for (int i = 0; i < (int)order.size(); i++) {
                     if (order[i].name == insertBeforeName) {
                         beforeId = i;
                         break;
@@ -195,7 +198,7 @@ bool Menu::draw(bool updateStates) {
         style::beginDisabled();
         ImRect orignalRect = window->WorkRect;
         ImGui::CollapsingHeader((draggedMenuName + "##sdrpp_main_menu_dragging").c_str());
-        if (items[draggedOpt.name].inst != NULL) {
+        if (items.find(draggedOpt.name) != items.end() && items[draggedOpt.name].inst != NULL) {
             window->WorkRect = orignalRect;
             ImVec2 pos = ImGui::GetCursorPos();
             ImGui::SetCursorPosX(pos.x + checkboxOffset.x);
@@ -209,9 +212,10 @@ bool Menu::draw(bool updateStates) {
     }
 
     if (!draggedMenuName.empty()) {
+        int cappedCount = std::min<int>(displayedCount, MAX_MENU_COUNT);
         insertBefore = displayedCount;
         ImVec2 mPos = ImGui::GetMousePos();
-        for (int i = 0; i < displayedCount; i++) {
+        for (int i = 0; i < cappedCount; i++) {
             if (headerTops[i] > mPos.y) {
                 insertBefore = i;
                 insertBeforeName = order[optionIDs[i]].name;

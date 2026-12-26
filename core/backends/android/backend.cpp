@@ -28,6 +28,8 @@ namespace backend {
     bool initialized = false;
     bool pauseRendering = false;
     bool exited = false;
+    bool wantTextInputLast = false;
+    ANativeWindow* _AcquiredWindow = NULL;
     TouchState touchState;
     static std::string clipboardBuffer;
 
@@ -37,7 +39,7 @@ namespace backend {
         jclass activityClass = NULL;
 
         JniScope() {
-            if (!app || !app->activity || !app->activity->vm) { return; }
+            if (!app || !app->activity || !app->activity->vm || !app->activity->clazz) { return; }
             JavaVM* vm = app->activity->vm;
             jint res = vm->GetEnv((void**)&env, JNI_VERSION_1_6);
             if (res == JNI_EDETACHED) {
@@ -54,15 +56,32 @@ namespace backend {
                 return;
             }
             activityClass = env->GetObjectClass(app->activity->clazz);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                activityClass = NULL;
+            }
         }
 
         ~JniScope() {
-            if (env && activityClass) {
-                env->DeleteLocalRef(activityClass);
+            if (env) {
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                if (activityClass) {
+                    env->DeleteLocalRef(activityClass);
+                }
             }
             if (attached && app && app->activity && app->activity->vm) {
                 app->activity->vm->DetachCurrentThread();
             }
+        }
+
+        bool clearException() {
+            if (env && env->ExceptionCheck()) {
+                env->ExceptionClear();
+                return true;
+            }
+            return false;
         }
 
         bool valid() const { return env != NULL && activityClass != NULL; }
@@ -75,12 +94,16 @@ namespace backend {
 
     void doPartialInit() {
         std::string root = (std::string)core::args["root"];
-        backend::init(root + "/res");
+        if (backend::init(root + "/res") < 0) {
+            pauseRendering = true;
+            return;
+        }
         style::loadFonts(root + "/res"); // TODO: Don't hardcode, use config
         icons::load(root + "/res");
         thememenu::applyTheme();
         ImGui::GetStyle().ScaleAllSizes(style::uiScale);
         style::applyTouchStyle();
+        wantTextInputLast = false;
         gui::mainWindow.setFirstMenuRender();
     }
 
@@ -92,15 +115,17 @@ namespace backend {
         case APP_CMD_INIT_WINDOW:
             flog::warn("APP_CMD_INIT_WINDOW");
             if (pauseRendering && !exited) {
-                doPartialInit();
                 pauseRendering = false;
+                doPartialInit();
             }
             exited = false;
             break;
         case APP_CMD_TERM_WINDOW:
             flog::warn("APP_CMD_TERM_WINDOW");
-            pauseRendering = true;
-            backend::end();
+            if (!pauseRendering) {
+                pauseRendering = true;
+                backend::end();
+            }
             break;
         case APP_CMD_GAINED_FOCUS:
             flog::warn("APP_CMD_GAINED_FOCUS");
@@ -132,6 +157,7 @@ namespace backend {
             }
         }
         ANativeWindow_acquire(app->window);
+        _AcquiredWindow = app->window;
         return 0;
     }
 
@@ -139,39 +165,80 @@ namespace backend {
         flog::warn("Backend init");
 
         // Get window
-        aquireWindow();
+        if (aquireWindow() < 0) {
+            return -1;
+        }
 
         // EGL Init
         {
             _EglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-            if (_EglDisplay == EGL_NO_DISPLAY)
+            if (_EglDisplay == EGL_NO_DISPLAY) {
                 __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglGetDisplay(EGL_DEFAULT_DISPLAY) returned EGL_NO_DISPLAY");
+                return -1;
+            }
 
-            if (eglInitialize(_EglDisplay, 0, 0) != EGL_TRUE)
+            if (eglInitialize(_EglDisplay, 0, 0) != EGL_TRUE) {
                 __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglInitialize() returned with an error");
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
 
             const EGLint egl_attributes[] = { EGL_BLUE_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_RED_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_NONE };
             EGLint num_configs = 0;
-            if (eglChooseConfig(_EglDisplay, egl_attributes, nullptr, 0, &num_configs) != EGL_TRUE)
+            if (eglChooseConfig(_EglDisplay, egl_attributes, nullptr, 0, &num_configs) != EGL_TRUE) {
                 __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglChooseConfig() returned with an error");
-            if (num_configs == 0)
+                eglTerminate(_EglDisplay);
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
+            if (num_configs == 0) {
                 __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglChooseConfig() returned 0 matching config");
+                eglTerminate(_EglDisplay);
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
 
             // Get the first matching config
             EGLConfig egl_config;
-            eglChooseConfig(_EglDisplay, egl_attributes, &egl_config, 1, &num_configs);
-            EGLint egl_format;
+            if (eglChooseConfig(_EglDisplay, egl_attributes, &egl_config, 1, &num_configs) != EGL_TRUE || num_configs == 0) {
+                __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglChooseConfig() failed to select config");
+                eglTerminate(_EglDisplay);
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
+            EGLint egl_format = 0;
             eglGetConfigAttrib(_EglDisplay, egl_config, EGL_NATIVE_VISUAL_ID, &egl_format);
-            ANativeWindow_setBuffersGeometry(app->window, 0, 0, egl_format);
+            ANativeWindow_setBuffersGeometry(_AcquiredWindow, 0, 0, egl_format);
 
             const EGLint egl_context_attributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
             _EglContext = eglCreateContext(_EglDisplay, egl_config, EGL_NO_CONTEXT, egl_context_attributes);
 
-            if (_EglContext == EGL_NO_CONTEXT)
+            if (_EglContext == EGL_NO_CONTEXT) {
                 __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglCreateContext() returned EGL_NO_CONTEXT");
+                eglTerminate(_EglDisplay);
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
 
-            _EglSurface = eglCreateWindowSurface(_EglDisplay, egl_config, app->window, NULL);
-            eglMakeCurrent(_EglDisplay, _EglSurface, _EglSurface, _EglContext);
+            _EglSurface = eglCreateWindowSurface(_EglDisplay, egl_config, _AcquiredWindow, NULL);
+            if (_EglSurface == EGL_NO_SURFACE) {
+                __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglCreateWindowSurface() returned EGL_NO_SURFACE");
+                eglDestroyContext(_EglDisplay, _EglContext);
+                _EglContext = EGL_NO_CONTEXT;
+                eglTerminate(_EglDisplay);
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
+            if (eglMakeCurrent(_EglDisplay, _EglSurface, _EglSurface, _EglContext) != EGL_TRUE) {
+                __android_log_print(ANDROID_LOG_ERROR, _LogTag, "%s", "eglMakeCurrent() failed");
+                eglDestroySurface(_EglDisplay, _EglSurface);
+                eglDestroyContext(_EglDisplay, _EglContext);
+                _EglSurface = EGL_NO_SURFACE;
+                _EglContext = EGL_NO_CONTEXT;
+                eglTerminate(_EglDisplay);
+                _EglDisplay = EGL_NO_DISPLAY;
+                return -1;
+            }
         }
 
         // Setup Dear ImGui context
@@ -193,7 +260,7 @@ namespace backend {
         io.ClipboardUserData = NULL;
 
         // Setup Platform/Renderer backends
-        ImGui_ImplAndroid_Init(app->window);
+        ImGui_ImplAndroid_Init(_AcquiredWindow);
         ImGui_ImplOpenGL3_Init("#version 300 es");
 
         return 0;
@@ -210,7 +277,9 @@ namespace backend {
         // Rendering
         ImGui::Render();
         auto dSize = ImGui::GetIO().DisplaySize;
-        glViewport(0, 0, (GLsizei)dSize.x, (GLsizei)dSize.y);
+        if (dSize.x > 0.0f && dSize.y > 0.0f) {
+            glViewport(0, 0, (GLsizei)dSize.x, (GLsizei)dSize.y);
+        }
         glClearColor(gui::themeManager.clearColor.x, gui::themeManager.clearColor.y, gui::themeManager.clearColor.z, gui::themeManager.clearColor.w);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -241,31 +310,33 @@ namespace backend {
                 }
             }
 
-            if (_EglDisplay == EGL_NO_DISPLAY) { continue; }
+            if (_EglDisplay == EGL_NO_DISPLAY) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                continue;
+            }
 
-            if (!pauseRendering) {
+            if (!pauseRendering && ImGui::GetCurrentContext() != NULL) {
                 // Initiate a new frame
                 ImGuiIO& io = ImGui::GetIO();
-                auto dsize = io.DisplaySize;
 
                 // Poll Unicode characters via JNI only when text input is active
-                static bool WantTextInputLast = false;
                 if (io.WantTextInput) {
                     PollUnicodeChars();
                 }
 
                 // Open or close on-screen (soft) keyboard when Dear ImGui text focus changes
-                if (io.WantTextInput && !WantTextInputLast) {
+                if (io.WantTextInput && !wantTextInputLast) {
                     ShowSoftKeyboardInput();
                 }
-                else if (!io.WantTextInput && WantTextInputLast) {
+                else if (!io.WantTextInput && wantTextInputLast) {
                     HideSoftKeyboardInput();
                 }
-                WantTextInputLast = io.WantTextInput;
+                wantTextInputLast = io.WantTextInput;
 
-                // Render
+                // Render (beginFrame updates io.DisplaySize for the current window size)
                 beginFrame();
-                
+                auto dsize = io.DisplaySize;
+
                 if (dsize.x > 0 && dsize.y > 0) {
                     ImGui::SetNextWindowPos(ImVec2(0, 0));
                     ImGui::SetNextWindowSize(ImVec2(dsize.x, dsize.y));
@@ -289,12 +360,16 @@ namespace backend {
     }
 
     int end() {
-        // Cleanup
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui_ImplAndroid_Shutdown();
-        ImGui::DestroyContext();
+        wantTextInputLast = false;
 
-        // Destroy all
+        // Cleanup ImGui if context is active
+        if (ImGui::GetCurrentContext() != NULL) {
+            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplAndroid_Shutdown();
+            ImGui::DestroyContext();
+        }
+
+        // Destroy all EGL objects
         if (_EglDisplay != EGL_NO_DISPLAY) {
             eglMakeCurrent(_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if (_EglContext != EGL_NO_CONTEXT) { eglDestroyContext(_EglDisplay, _EglContext); }
@@ -306,7 +381,10 @@ namespace backend {
         _EglContext = EGL_NO_CONTEXT;
         _EglSurface = EGL_NO_SURFACE;
 
-        if (app->window) { ANativeWindow_release(app->window); }
+        if (_AcquiredWindow != NULL) {
+            ANativeWindow_release(_AcquiredWindow);
+            _AcquiredWindow = NULL;
+        }
 
         return 0;
     }
@@ -315,27 +393,27 @@ namespace backend {
         JniScope jni;
         if (!jni.valid()) { return -1; }
         jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "showSoftInput", "()V");
-        if (!method_id) { return -2; }
+        if (jni.clearException() || !method_id) { return -2; }
         jni.env->CallVoidMethod(app->activity->clazz, method_id);
-        return 0;
+        return jni.clearException() ? -3 : 0;
     }
 
     int HideSoftKeyboardInput() {
         JniScope jni;
         if (!jni.valid()) { return -1; }
         jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "hideSoftInput", "()V");
-        if (!method_id) { return -2; }
+        if (jni.clearException() || !method_id) { return -2; }
         jni.env->CallVoidMethod(app->activity->clazz, method_id);
-        return 0;
+        return jni.clearException() ? -3 : 0;
     }
 
     float getDisplayDensity() {
         JniScope jni;
         if (!jni.valid()) { return 2.5f; }
         jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "getDisplayDensity", "()F");
-        if (!method_id) { return 2.5f; }
+        if (jni.clearException() || !method_id) { return 2.5f; }
         float density = jni.env->CallFloatMethod(app->activity->clazz, method_id);
-        if (density < 1.0f || density > 6.0f) { return 2.5f; }
+        if (jni.clearException() || density < 1.0f || density > 6.0f) { return 2.5f; }
         return density;
     }
 
@@ -344,13 +422,17 @@ namespace backend {
         JniScope jni;
         if (!jni.valid()) { return; }
         jmethodID mLeft = jni.env->GetMethodID(jni.activityClass, "getSafeInsetLeft", "()I");
+        if (jni.clearException()) { mLeft = NULL; }
         jmethodID mTop = jni.env->GetMethodID(jni.activityClass, "getSafeInsetTop", "()I");
+        if (jni.clearException()) { mTop = NULL; }
         jmethodID mRight = jni.env->GetMethodID(jni.activityClass, "getSafeInsetRight", "()I");
+        if (jni.clearException()) { mRight = NULL; }
         jmethodID mBottom = jni.env->GetMethodID(jni.activityClass, "getSafeInsetBottom", "()I");
-        if (mLeft) { left = jni.env->CallIntMethod(app->activity->clazz, mLeft); }
-        if (mTop) { top = jni.env->CallIntMethod(app->activity->clazz, mTop); }
-        if (mRight) { right = jni.env->CallIntMethod(app->activity->clazz, mRight); }
-        if (mBottom) { bottom = jni.env->CallIntMethod(app->activity->clazz, mBottom); }
+        if (jni.clearException()) { mBottom = NULL; }
+        if (mLeft) { int v = jni.env->CallIntMethod(app->activity->clazz, mLeft); if (!jni.clearException()) { left = v; } }
+        if (mTop) { int v = jni.env->CallIntMethod(app->activity->clazz, mTop); if (!jni.clearException()) { top = v; } }
+        if (mRight) { int v = jni.env->CallIntMethod(app->activity->clazz, mRight); if (!jni.clearException()) { right = v; } }
+        if (mBottom) { int v = jni.env->CallIntMethod(app->activity->clazz, mBottom); if (!jni.clearException()) { bottom = v; } }
     }
 
     const char* getClipboardText(void* userData) {
@@ -359,9 +441,9 @@ namespace backend {
         JniScope jni;
         if (!jni.valid()) { return clipboardBuffer.c_str(); }
         jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "getClipboardText", "()Ljava/lang/String;");
-        if (!method_id) { return clipboardBuffer.c_str(); }
+        if (jni.clearException() || !method_id) { return clipboardBuffer.c_str(); }
         jstring jstr = (jstring)jni.env->CallObjectMethod(app->activity->clazz, method_id);
-        if (jstr) {
+        if (!jni.clearException() && jstr) {
             const char* utf = jni.env->GetStringUTFChars(jstr, NULL);
             if (utf) {
                 clipboardBuffer = utf;
@@ -378,44 +460,34 @@ namespace backend {
         JniScope jni;
         if (!jni.valid()) { return; }
         jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "setClipboardText", "(Ljava/lang/String;)V");
-        if (!method_id) { return; }
+        if (jni.clearException() || !method_id) { return; }
         jstring jstr = jni.env->NewStringUTF(text);
-        if (jstr) {
+        if (!jni.clearException() && jstr) {
             jni.env->CallVoidMethod(app->activity->clazz, method_id, jstr);
+            jni.clearException();
             jni.env->DeleteLocalRef(jstr);
         }
     }
 
     int getDeviceFD(int& vid, int& pid, const std::vector<DevVIDPID>& allowedVidPids) {
-        JavaVM* java_vm = app->activity->vm;
-        JNIEnv* java_env = NULL;
+        int fd = -1;
+        {
+            JniScope jni;
+            if (!jni.valid()) { return -1; }
 
-        jint jni_return = java_vm->GetEnv((void**)&java_env, JNI_VERSION_1_6);
-        if (jni_return == JNI_ERR)
-            return -1;
+            jfieldID fd_field_id = jni.env->GetFieldID(jni.activityClass, "SDR_FD", "I");
+            jfieldID vid_field_id = jni.env->GetFieldID(jni.activityClass, "SDR_VID", "I");
+            jfieldID pid_field_id = jni.env->GetFieldID(jni.activityClass, "SDR_PID", "I");
 
-        jni_return = java_vm->AttachCurrentThread(&java_env, NULL);
-        if (jni_return != JNI_OK)
-            return -1;
+            if (jni.clearException() || !fd_field_id || !vid_field_id || !pid_field_id) {
+                return -1;
+            }
 
-        jclass native_activity_clazz = java_env->GetObjectClass(app->activity->clazz);
-        if (native_activity_clazz == NULL)
-            return -1;
-
-        jfieldID fd_field_id = java_env->GetFieldID(native_activity_clazz, "SDR_FD", "I");
-        jfieldID vid_field_id = java_env->GetFieldID(native_activity_clazz, "SDR_VID", "I");
-        jfieldID pid_field_id = java_env->GetFieldID(native_activity_clazz, "SDR_PID", "I");
-        
-        if (!vid_field_id || !vid_field_id || !pid_field_id)
-            return -1;
-
-        int fd = java_env->GetIntField(app->activity->clazz, fd_field_id);
-        vid = java_env->GetIntField(app->activity->clazz, vid_field_id);
-        pid = java_env->GetIntField(app->activity->clazz, pid_field_id);
-
-        jni_return = java_vm->DetachCurrentThread();
-        if (jni_return != JNI_OK)
-            return -1;
+            fd = jni.env->GetIntField(app->activity->clazz, fd_field_id);
+            vid = jni.env->GetIntField(app->activity->clazz, vid_field_id);
+            pid = jni.env->GetIntField(app->activity->clazz, pid_field_id);
+            if (jni.clearException()) { return -1; }
+        }
 
         // If no vid/pid was given, just return successfully
         if (allowedVidPids.empty()) {
@@ -438,48 +510,43 @@ namespace backend {
         JniScope jni;
         if (!jni.valid()) { return -1; }
         jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "pollUnicodeChar", "()I");
-        if (method_id == NULL) { return -2; }
+        if (jni.clearException() || method_id == NULL) { return -2; }
 
         // Send the actual characters to Dear ImGui
         ImGuiIO& io = ImGui::GetIO();
         jint unicode_character;
         while ((unicode_character = jni.env->CallIntMethod(app->activity->clazz, method_id)) != 0) {
+            if (jni.clearException()) { return -3; }
             io.AddInputCharacter(unicode_character);
         }
         return 0;
     }
 
     std::string getAppFilesDir() {
-        JavaVM* java_vm = app->activity->vm;
-        JNIEnv* java_env = NULL;
+        JniScope jni;
+        if (!jni.valid()) {
+            throw std::runtime_error("Could not get JNI environment or MainActivity class");
+        }
 
-        jint jni_return = java_vm->GetEnv((void**)&java_env, JNI_VERSION_1_6);
-        if (jni_return == JNI_ERR)
-            throw std::runtime_error("Could not get JNI environment");
+        jmethodID method_id = jni.env->GetMethodID(jni.activityClass, "getAppDir", "()Ljava/lang/String;");
+        if (jni.clearException() || method_id == NULL) {
+            throw std::runtime_error("Could not get getAppDir method ID");
+        }
 
-        jni_return = java_vm->AttachCurrentThread(&java_env, NULL);
-        if (jni_return != JNI_OK)
-            throw std::runtime_error("Could not attach to thread");
+        jstring jstr = (jstring)jni.env->CallObjectMethod(app->activity->clazz, method_id);
+        if (jni.clearException() || jstr == NULL) {
+            throw std::runtime_error("getAppDir returned null or threw an exception");
+        }
 
-        jclass native_activity_clazz = java_env->GetObjectClass(app->activity->clazz);
-        if (native_activity_clazz == NULL)
-            throw std::runtime_error("Could not get MainActivity class");
-
-        jmethodID method_id = java_env->GetMethodID(native_activity_clazz, "getAppDir", "()Ljava/lang/String;");
-        if (method_id == NULL)
-            throw std::runtime_error("Could not get method ID");
-
-        jstring jstr = (jstring)java_env->CallObjectMethod(app->activity->clazz, method_id);
-
-        const char* _str = java_env->GetStringUTFChars(jstr, NULL);
+        const char* _str = jni.env->GetStringUTFChars(jstr, NULL);
+        if (_str == NULL) {
+            jni.env->DeleteLocalRef(jstr);
+            throw std::runtime_error("Could not read app directory string");
+        }
         std::string str(_str);
-        java_env->ReleaseStringUTFChars(jstr, _str);
+        jni.env->ReleaseStringUTFChars(jstr, _str);
+        jni.env->DeleteLocalRef(jstr);
 
-        jni_return = java_vm->DetachCurrentThread();
-        if (jni_return != JNI_OK)
-            throw std::runtime_error("Could not detach from thread");
-
-        
         return str;
     }
 
@@ -571,7 +638,9 @@ extern "C" {
         // Call main
         char* rootpath = new char[appdir.size() + 1];
         strcpy(rootpath, appdir.c_str());
-        char* dummy[] = { "", "-r", rootpath };
+        char arg0[] = "";
+        char arg1[] = "-r";
+        char* dummy[] = { arg0, arg1, rootpath };
         sdrpp_main(3, dummy);
     }
 }

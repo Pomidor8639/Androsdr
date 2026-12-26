@@ -9,6 +9,7 @@
 #include <utils/optionlist.h>
 #include <aaudio/AAudio.h>
 #include <core.h>
+#include <mutex>
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -36,22 +37,26 @@ public:
     }
 
     ~AudioSink() {
+        stop();
     }
 
     void start() {
+        std::lock_guard<std::mutex> lck(lifecycleMtx);
         if (running) {
             return;
         }
-        doStart();
-        running = true;
+        if (doStart()) {
+            running = true;
+        }
     }
 
     void stop() {
+        std::lock_guard<std::mutex> lck(lifecycleMtx);
         if (!running) {
             return;
         }
-        doStop();
         running = false;
+        doStop();
     }
 
     void menuHandler() {
@@ -59,10 +64,14 @@ public:
     }
 
 private:
-    void doStart() {
+    bool doStart() {
         // Create stream builder
-        AAudioStreamBuilder *builder;
+        AAudioStreamBuilder *builder = NULL;
         aaudio_result_t result = AAudio_createStreamBuilder(&builder);
+        if (result != AAUDIO_OK || builder == NULL) {
+            flog::error("AAudio_createStreamBuilder failed: {0}", (int)result);
+            return false;
+        }
 
         // Set stream options
         bufferSize = round(sampleRate / 60.0);
@@ -74,27 +83,41 @@ private:
         AAudioStreamBuilder_setBufferCapacityInFrames(builder, bufferSize);
         AAudioStreamBuilder_setErrorCallback(builder, errorCallback, this);
         packer.setSampleCount(bufferSize);
-        
+
         // Open the stream
-        AAudioStreamBuilder_openStream(builder, &stream);
-
-        // Stream stream and packer
-        packer.start();
-        AAudioStream_requestStart(stream);
-
-        // We no longer need the builder
+        stream = NULL;
+        result = AAudioStreamBuilder_openStream(builder, &stream);
         AAudioStreamBuilder_delete(builder);
+        if (result != AAUDIO_OK || stream == NULL) {
+            flog::error("AAudioStreamBuilder_openStream failed: {0}", (int)result);
+            stream = NULL;
+            return false;
+        }
+
+        // Start stream and packer
+        result = AAudioStream_requestStart(stream);
+        if (result != AAUDIO_OK) {
+            flog::error("AAudioStream_requestStart failed: {0}", (int)result);
+            AAudioStream_close(stream);
+            stream = NULL;
+            return false;
+        }
+        packer.start();
 
         // Start worker thread
         workerThread = std::thread(&AudioSink::worker, this);
+        return true;
     }
 
     void doStop() {
         packer.stop();
         packer.out.stopReader();
-        AAudioStream_requestStop(stream);
-        AAudioStream_close(stream);
         if (workerThread.joinable()) { workerThread.join(); }
+        if (stream != NULL) {
+            AAudioStream_requestStop(stream);
+            AAudioStream_close(stream);
+            stream = NULL;
+        }
         packer.out.clearReadStop();
     }
 
@@ -102,7 +125,9 @@ private:
         while (true) {
             int count = packer.out.read();
             if (count < 0) { return; }
-            AAudioStream_write(stream, packer.out.readBuf, count, 100000000);
+            if (stream != NULL) {
+                AAudioStream_write(stream, packer.out.readBuf, count, 100000000);
+            }
             packer.out.flush();
         }
     }
@@ -116,10 +141,15 @@ private:
     }
 
     void restart() {
-        if (running) { doStop(); }
-        if (running) { doStart(); }
+        std::lock_guard<std::mutex> lck(lifecycleMtx);
+        if (!running) { return; }
+        doStop();
+        if (!doStart()) {
+            running = false;
+        }
     }
 
+    std::mutex lifecycleMtx;
     std::thread workerThread;
 
     AAudioStream *stream = NULL;

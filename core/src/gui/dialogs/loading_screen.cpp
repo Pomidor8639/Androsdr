@@ -23,7 +23,27 @@ namespace LoadingScreen {
 
         ImGui::Begin("Main", NULL, WINDOW_FLAGS);
 
-
+#ifdef __ANDROID__
+        ImVec2 disp = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * style::uiScale, 18.0f * style::uiScale));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 14.0f * style::uiScale);
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.02f, 0.04f, 0.07f, 0.85f));
+        ImGui::OpenPopup("Credits");
+        if (ImGui::BeginPopupModal("Credits", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove)) {
+            ImGui::Image(icons::LOGO, imageSize);
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::PushFont(style::hugeFont);
+            ImGui::TextUnformatted("AndroSDR");
+            ImGui::PopFont();
+            ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_SliderGrab), "%s", msg.c_str());
+            ImGui::EndGroup();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor(1);
+        ImGui::PopStyleVar(2);
+#else
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 20.0f));
         ImGui::OpenPopup("Credits");
         ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -43,6 +63,7 @@ namespace LoadingScreen {
         ImGui::EndPopup();
         ImGui::PopStyleVar(1);
         ImGui::PopStyleColor(1);
+#endif
 
         ImGui::End();
 

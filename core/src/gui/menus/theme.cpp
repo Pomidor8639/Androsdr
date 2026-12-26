@@ -38,6 +38,7 @@ namespace thememenu {
 
      void applyTheme() {
          gui::themeManager.applyTheme(themeNames[themeId]);
+         style::applyTouchStyle();
      }
 
     void draw(void* ctx) {

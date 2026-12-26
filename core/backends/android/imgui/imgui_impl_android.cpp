@@ -43,6 +43,8 @@ static char                                     g_LogTag[] = "ImGuiExample";
 
 // Touch gesture tracking (replaces PC mouse hover/sticky-cursor emulation)
 static int32_t                                  g_PrimaryPointerId = -1;
+static int32_t                                  g_PinchPointerId0 = -1;
+static int32_t                                  g_PinchPointerId1 = -1;
 static int                                      g_PointerResetCountdown = 0;
 static bool                                     g_SuppressUntilAllUp = false;
 static float                                    g_LastPinchDist = 0.0f;
@@ -53,6 +55,18 @@ static double                                   g_DownTime = 0.0;
 static double                                   g_LastTapTime = 0.0;
 static float                                    g_LastTapX = 0.0f;
 static float                                    g_LastTapY = 0.0f;
+
+static int32_t ImGui_ImplAndroid_FindPointerIndex(AInputEvent* input_event, int32_t pointer_count, int32_t pointer_id)
+{
+    if (pointer_id < 0)
+        return -1;
+    for (int32_t i = 0; i < pointer_count; i++)
+    {
+        if (AMotionEvent_getPointerId(input_event, i) == pointer_id)
+            return i;
+    }
+    return -1;
+}
 
 static double ImGui_ImplAndroid_NowSec()
 {
@@ -220,10 +234,10 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
         int32_t event_pointer_index = (raw_action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
         int32_t event_action = raw_action & AMOTION_EVENT_ACTION_MASK;
         int32_t pointer_count = (int32_t)AMotionEvent_getPointerCount(input_event);
+        if (event_pointer_index < 0 || event_pointer_index >= pointer_count)
+            event_pointer_index = 0;
         int32_t tool_type = AMotionEvent_getToolType(input_event, event_pointer_index);
         bool is_mouse = (tool_type == AMOTION_EVENT_TOOL_TYPE_MOUSE);
-
-        backend::touchState.activePointers = pointer_count;
 
         // Keep physical mouse support cleanly separated from touch gestures
         if (is_mouse)
@@ -254,11 +268,15 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
             return 1;
         }
 
+        backend::touchState.activePointers = pointer_count;
+
         switch (event_action)
         {
         case AMOTION_EVENT_ACTION_DOWN:
         {
             g_PrimaryPointerId = AMotionEvent_getPointerId(input_event, event_pointer_index);
+            g_PinchPointerId0 = -1;
+            g_PinchPointerId1 = -1;
             g_SuppressUntilAllUp = false;
             g_PointerResetCountdown = 0;
             backend::touchState.pinchActive = false;
@@ -288,13 +306,20 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
                     backend::touchState.pinchActive = true;
                     g_SuppressUntilAllUp = true;
                 }
-                float x0 = AMotionEvent_getX(input_event, 0);
-                float y0 = AMotionEvent_getY(input_event, 0);
-                float x1 = AMotionEvent_getX(input_event, 1);
-                float y1 = AMotionEvent_getY(input_event, 1);
-                g_LastPinchDist = hypotf(x1 - x0, y1 - y0);
-                g_LastMidX = (x0 + x1) * 0.5f;
-                backend::touchState.pinchCenterX = g_LastMidX;
+                if (g_PinchPointerId0 < 0 || g_PinchPointerId1 < 0 ||
+                    ImGui_ImplAndroid_FindPointerIndex(input_event, pointer_count, g_PinchPointerId0) < 0 ||
+                    ImGui_ImplAndroid_FindPointerIndex(input_event, pointer_count, g_PinchPointerId1) < 0)
+                {
+                    g_PinchPointerId0 = AMotionEvent_getPointerId(input_event, 0);
+                    g_PinchPointerId1 = AMotionEvent_getPointerId(input_event, 1);
+                    float x0 = AMotionEvent_getX(input_event, 0);
+                    float y0 = AMotionEvent_getY(input_event, 0);
+                    float x1 = AMotionEvent_getX(input_event, 1);
+                    float y1 = AMotionEvent_getY(input_event, 1);
+                    g_LastPinchDist = hypotf(x1 - x0, y1 - y0);
+                    g_LastMidX = (x0 + x1) * 0.5f;
+                    backend::touchState.pinchCenterX = g_LastMidX;
+                }
             }
             break;
         }
@@ -302,37 +327,46 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
         {
             if (pointer_count >= 2 && backend::touchState.pinchActive)
             {
-                float x0 = AMotionEvent_getX(input_event, 0);
-                float y0 = AMotionEvent_getY(input_event, 0);
-                float x1 = AMotionEvent_getX(input_event, 1);
-                float y1 = AMotionEvent_getY(input_event, 1);
-                float dist = hypotf(x1 - x0, y1 - y0);
-                float midX = (x0 + x1) * 0.5f;
-
-                if (g_LastPinchDist > 8.0f && dist > 8.0f)
+                int32_t idx0 = ImGui_ImplAndroid_FindPointerIndex(input_event, pointer_count, g_PinchPointerId0);
+                int32_t idx1 = ImGui_ImplAndroid_FindPointerIndex(input_event, pointer_count, g_PinchPointerId1);
+                if (idx0 < 0 || idx1 < 0)
                 {
-                    float delta = dist / g_LastPinchDist;
-                    if (delta > 0.25f && delta < 4.0f)
-                    {
-                        backend::touchState.pinchScaleDelta *= delta;
-                    }
+                    g_PinchPointerId0 = AMotionEvent_getPointerId(input_event, 0);
+                    g_PinchPointerId1 = AMotionEvent_getPointerId(input_event, 1);
+                    float x0 = AMotionEvent_getX(input_event, 0);
+                    float y0 = AMotionEvent_getY(input_event, 0);
+                    float x1 = AMotionEvent_getX(input_event, 1);
+                    float y1 = AMotionEvent_getY(input_event, 1);
+                    g_LastPinchDist = hypotf(x1 - x0, y1 - y0);
+                    g_LastMidX = (x0 + x1) * 0.5f;
+                    backend::touchState.pinchCenterX = g_LastMidX;
                 }
-                backend::touchState.twoFingerPanDeltaX += (midX - g_LastMidX);
-                backend::touchState.pinchCenterX = midX;
-                g_LastPinchDist = dist;
-                g_LastMidX = midX;
+                else
+                {
+                    float x0 = AMotionEvent_getX(input_event, idx0);
+                    float y0 = AMotionEvent_getY(input_event, idx0);
+                    float x1 = AMotionEvent_getX(input_event, idx1);
+                    float y1 = AMotionEvent_getY(input_event, idx1);
+                    float dist = hypotf(x1 - x0, y1 - y0);
+                    float midX = (x0 + x1) * 0.5f;
+
+                    if (g_LastPinchDist > 8.0f && dist > 8.0f)
+                    {
+                        float delta = dist / g_LastPinchDist;
+                        if (delta > 0.25f && delta < 4.0f)
+                        {
+                            backend::touchState.pinchScaleDelta *= delta;
+                        }
+                    }
+                    backend::touchState.twoFingerPanDeltaX += (midX - g_LastMidX);
+                    backend::touchState.pinchCenterX = midX;
+                    g_LastPinchDist = dist;
+                    g_LastMidX = midX;
+                }
             }
             else if (!g_SuppressUntilAllUp && g_PrimaryPointerId >= 0)
             {
-                int32_t idx = -1;
-                for (int32_t i = 0; i < pointer_count; i++)
-                {
-                    if (AMotionEvent_getPointerId(input_event, i) == g_PrimaryPointerId)
-                    {
-                        idx = i;
-                        break;
-                    }
-                }
+                int32_t idx = ImGui_ImplAndroid_FindPointerIndex(input_event, pointer_count, g_PrimaryPointerId);
                 if (idx >= 0)
                 {
                     io.AddMousePosEvent(AMotionEvent_getX(input_event, idx), AMotionEvent_getY(input_event, idx));
@@ -347,10 +381,19 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
             {
                 g_PrimaryPointerId = -1;
             }
+            if (lifted_id == g_PinchPointerId0 || lifted_id == g_PinchPointerId1)
+            {
+                // Force clean re-anchor if 2+ fingers remain, avoiding jump/spike
+                g_PinchPointerId0 = -1;
+                g_PinchPointerId1 = -1;
+                g_LastPinchDist = 0.0f;
+            }
             // Wait until remaining pointers also lift before resuming single-finger taps
             if (pointer_count <= 2)
             {
                 backend::touchState.pinchActive = false;
+                g_PinchPointerId0 = -1;
+                g_PinchPointerId1 = -1;
                 g_LastPinchDist = 0.0f;
             }
             break;
@@ -400,6 +443,8 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
             backend::touchState.pinchActive = false;
             backend::touchState.activePointers = 0;
             g_PrimaryPointerId = -1;
+            g_PinchPointerId0 = -1;
+            g_PinchPointerId1 = -1;
             g_SuppressUntilAllUp = false;
             g_LastPinchDist = 0.0f;
             break;
@@ -413,6 +458,8 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
             backend::touchState.pinchActive = false;
             backend::touchState.activePointers = 0;
             g_PrimaryPointerId = -1;
+            g_PinchPointerId0 = -1;
+            g_PinchPointerId1 = -1;
             g_SuppressUntilAllUp = false;
             g_LastPinchDist = 0.0f;
             g_PointerResetCountdown = 0;
@@ -434,6 +481,12 @@ bool ImGui_ImplAndroid_Init(ANativeWindow* window)
 {
     g_Window = window;
     g_Time = 0.0;
+    g_PrimaryPointerId = -1;
+    g_PinchPointerId0 = -1;
+    g_PinchPointerId1 = -1;
+    g_PointerResetCountdown = 0;
+    g_SuppressUntilAllUp = false;
+    g_LastPinchDist = 0.0f;
 
     // Setup backend capabilities flags
     ImGuiIO& io = ImGui::GetIO();
@@ -444,6 +497,7 @@ bool ImGui_ImplAndroid_Init(ANativeWindow* window)
 
 void ImGui_ImplAndroid_Shutdown()
 {
+    g_Window = NULL;
 }
 
 void ImGui_ImplAndroid_NewFrame()
@@ -451,8 +505,8 @@ void ImGui_ImplAndroid_NewFrame()
     ImGuiIO& io = ImGui::GetIO();
 
     // Setup display size (every frame to accommodate for window resizing)
-    int32_t window_width = ANativeWindow_getWidth(g_Window);
-    int32_t window_height = ANativeWindow_getHeight(g_Window);
+    int32_t window_width = g_Window ? ANativeWindow_getWidth(g_Window) : 0;
+    int32_t window_height = g_Window ? ANativeWindow_getHeight(g_Window) : 0;
     int display_width = window_width;
     int display_height = window_height;
 
@@ -460,11 +514,13 @@ void ImGui_ImplAndroid_NewFrame()
     if (window_width > 0 && window_height > 0)
         io.DisplayFramebufferScale = ImVec2((float)display_width / window_width, (float)display_height / window_height);
 
-    // Setup time step
+    // Setup time step (ImGui requires DeltaTime > 0.0f)
     struct timespec current_timespec;
     clock_gettime(CLOCK_MONOTONIC, &current_timespec);
     double current_time = (double)(current_timespec.tv_sec) + (current_timespec.tv_nsec / 1000000000.0);
-    io.DeltaTime = g_Time > 0.0 ? (float)(current_time - g_Time) : (float)(1.0f / 60.0f);
+    io.DeltaTime = (g_Time > 0.0 && current_time > g_Time) ? (float)(current_time - g_Time) : (float)(1.0f / 60.0f);
+    if (io.DeltaTime <= 0.0f)
+        io.DeltaTime = 1.0f / 60.0f;
     g_Time = current_time;
 
     // Clear sticky touch hover position after ImGui has had one full frame to handle the click release

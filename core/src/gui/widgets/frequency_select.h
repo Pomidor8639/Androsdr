@@ -18,6 +18,8 @@ public:
     uint64_t minFreq;
     uint64_t maxFreq;
     bool keypadOpen = false;
+    uint64_t stepHz = 10000;
+    float getTouchWidth() const;
 
 private:
     void onPosChange();
@@ -25,6 +27,7 @@ private:
     void incrementDigit(int i);
     void decrementDigit(int i);
     void moveCursorToDigit(int i);
+    void stepBy(int64_t deltaHz);
     void drawTouchKeypad();
 
     ImVec2 widgetPos;

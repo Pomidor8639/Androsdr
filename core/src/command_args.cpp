@@ -30,7 +30,7 @@ int CommandArgsParser::parse(int argc, char* argv[]) {
             arg = arg.substr(2);
         }
         else if (!arg.rfind("-", 0)) {
-            if (aliases.find(arg[1]) == aliases.end()) {
+            if (arg.size() < 2 || aliases.find(arg[1]) == aliases.end()) {
                 printf("Unknown argument\n");
                 showHelp();
                 return -1;
@@ -70,13 +70,13 @@ int CommandArgsParser::parse(int argc, char* argv[]) {
         arg = argv[++i];
         if (carg.type == CLI_ARG_TYPE_BOOL) {
             // Enforce lower case
-            for (int i = 0; i < arg.size(); i++) { arg[i] = std::tolower(arg[i]); }
+            for (size_t j = 0; j < arg.size(); j++) { arg[j] = std::tolower((unsigned char)arg[j]); }
 
             if (arg == "true" || arg == "on" || arg == "1") {
                 carg.bval = true;
             }
             else if (arg == "false" || arg == "off" || arg == "0") {
-                carg.bval = true;
+                carg.bval = false;
             }
             else {
                 printf("Invalid argument, expected bool (true, false, on, off, 1, 0)\n");
