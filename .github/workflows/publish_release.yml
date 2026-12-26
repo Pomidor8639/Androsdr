@@ -1,0 +1,55 @@
+name: Publish Android APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build Android APK workflow run ID'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag name (e.g. v1.2.1-android)'
+        required: true
+        type: string
+      title:
+        description: 'Release title'
+        required: true
+        type: string
+      notes:
+        description: 'Release notes'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK artifact from workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p dist
+          gh run download "${{ inputs.run_id }}" -R "${{ github.repository }}" -n androsdr_android_arm64 -D dist
+          ls -lh dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="${{ inputs.tag }}"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/androsdr-arm64.apk -R "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" dist/androsdr-arm64.apk \
+              -R "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "${{ inputs.title }}" \
+              --notes "${{ inputs.notes }}"
+          fi
